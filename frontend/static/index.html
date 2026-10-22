@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIH26122 — Infrastructure Progress Tracking</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+
+  <!-- ========================================================
+       APP HEADER
+       ======================================================== -->
+  <header class="app-header">
+    <div class="app-header__top app-container">
+
+      <!-- Brand + Project -->
+      <div class="app-header__brand">
+        <div class="app-header__logo">
+          <i data-lucide="hard-hat" style="width:18px;height:18px;color:white;"></i>
+        </div>
+        <div class="app-header__title-group">
+          <div class="app-header__subtitle">SIH26122 — National Infrastructure Portal</div>
+          <select id="projectSelector" onchange="onProjectChange(this.value)" class="app-header__project-select">
+            <option value="proj-nh48-bridge">NH-48 Elevated Viaduct &amp; Bridge (Package 3)</option>
+            <option value="proj-delhi-highway">Delhi–Jaipur Expressway Widening (Package 2)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Header Controls -->
+      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+
+        <!-- Demo Tours -->
+        <span style="font-size:10px;font-weight:600;color:#64748b;letter-spacing:.06em;text-transform:uppercase;">Demo Tours:</span>
+        <button onclick="runDemoWorkflow(1)" class="tour-btn tour-btn--blue">
+          <i data-lucide="play" style="width:12px;height:12px;"></i> AI Field → PR
+        </button>
+        <button onclick="runDemoWorkflow(2)" class="tour-btn tour-btn--amber">
+          <i data-lucide="alert-triangle" style="width:12px;height:12px;"></i> Safety Stop
+        </button>
+        <button onclick="runDemoWorkflow(3)" class="tour-btn tour-btn--green">
+          <i data-lucide="users" style="width:12px;height:12px;"></i> Labour Muster
+        </button>
+        <button onclick="resetDemoData()" class="tour-btn tour-btn--ghost" title="Reset database to seed state">
+          <i data-lucide="rotate-ccw" style="width:12px;height:12px;"></i> Reset
+        </button>
+
+        <div style="width:1px;height:24px;background:#334155;margin:0 0.25rem;"></div>
+
+        <!-- Language -->
+        <div class="lang-toggle">
+          <button id="langBtnEn" onclick="switchLanguage('en')" class="lang-btn active">EN</button>
+          <button id="langBtnHi" onclick="switchLanguage('hi')" class="lang-btn">हिन्दी</button>
+        </div>
+
+        <!-- Hamburger Menu Button -->
+        <button id="hamburgerBtn" onclick="openSidebar()" class="hamburger-btn" title="Role & Feature Menu" aria-label="Open menu">
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Persona Context Ribbon -->
+    <div class="persona-ribbon">
+      <div class="persona-ribbon__inner app-container">
+        <span class="persona-ribbon__name" id="personaNameTitle">Planning Engineer: Ananya Deshmukh</span>
+        <span class="persona-ribbon__sep">·</span>
+        <span><span class="persona-ribbon__label">Dept:</span> <span class="persona-ribbon__value" id="personaDept">Planning &amp; Controls</span></span>
+        <span class="persona-ribbon__sep">·</span>
+        <span><span class="persona-ribbon__label">Scope:</span> <span class="persona-ribbon__value" id="personaScope">Schedule, WBS &amp; Muster Sign-off</span></span>
+        <div id="grantedCapabilitiesBadges" style="display:flex;flex-wrap:wrap;gap:0.25rem;margin-left:auto;"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================
+       PROGRESS RIBBON
+       ======================================================== -->
+  <section class="progress-ribbon">
+    <div class="progress-ribbon__inner app-container">
+      <div class="progress-ribbon__main">
+        <div class="progress-ribbon__label">
+          <i data-lucide="trending-up" style="width:14px;height:14px;color:#059669;"></i>
+          <span>Master Physical Progress</span>
+          <span id="overallProgressText" style="font-weight:800;color:#059669;font-size:0.875rem;">0.0%</span>
+        </div>
+        <div class="progress-bar-track">
+          <div id="overallProgressBar" class="progress-bar-fill" style="width:0%;"></div>
+        </div>
+      </div>
+      <div class="progress-ribbon__sections" id="sectionProgressRollups">
+        <!-- Dynamic -->
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================
+       SIDEBAR DRAWER (Hamburger menu)
+       ======================================================== -->
+  <div id="sidebarOverlay" class="sidebar-overlay hidden" onclick="closeSidebar()"></div>
+  <aside id="sidebarDrawer" class="sidebar-drawer sidebar-drawer--closed">
+
+    <div class="sidebar-drawer__header">
+      <div>
+        <div style="font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#64748b;">Role &amp; Features</div>
+        <div style="font-size:1rem;font-weight:800;color:#0f172a;margin-top:2px;" id="sidebarPersonaName">Ananya Deshmukh</div>
+        <div style="font-size:0.75rem;color:#64748b;" id="sidebarPersonaRole">Planning Engineer</div>
+      </div>
+      <button onclick="closeSidebar()" class="sidebar-close-btn" aria-label="Close menu">
+        <i data-lucide="x" style="width:18px;height:18px;"></i>
+      </button>
+    </div>
+
+    <!-- Switch Role -->
+    <div class="sidebar-section">
+      <div class="sidebar-section__label">Switch Role (Demo)</div>
+      <div id="roleSwitcherList" class="sidebar-role-list">
+        <!-- Rendered dynamically -->
+      </div>
+    </div>
+
+    <!-- Features for this role -->
+    <div class="sidebar-section">
+      <div class="sidebar-section__label">Your Features</div>
+      <div id="sidebarFeatureList" class="sidebar-feature-list">
+        <!-- Rendered dynamically -->
+      </div>
+    </div>
+
+    <!-- Admin Actions (PM & PE only) -->
+    <div id="sidebarAdminSection" class="sidebar-section hidden">
+      <div class="sidebar-section__label">Project Administration</div>
+      <button onclick="openAddMemberModal();closeSidebar();" class="sidebar-action-btn">
+        <i data-lucide="user-plus" style="width:15px;height:15px;color:#1c64f2;"></i>
+        <div>
+          <div style="font-weight:600;color:#0f172a;">Add Team Member</div>
+          <div style="font-size:0.75rem;color:#64748b;">Onboard Supervisor, Gang Leader, or Engineer</div>
+        </div>
+        <i data-lucide="chevron-right" style="width:14px;height:14px;color:#94a3b8;margin-left:auto;"></i>
+      </button>
+      <button onclick="openBulkUploadModal();closeSidebar();" class="sidebar-action-btn">
+        <i data-lucide="upload" style="width:15px;height:15px;color:#057a55;"></i>
+        <div>
+          <div style="font-weight:600;color:#0f172a;">Bulk Roster Upload (Excel)</div>
+          <div style="font-size:0.75rem;color:#64748b;">Validated template with dry-run preview</div>
+        </div>
+        <i data-lucide="chevron-right" style="width:14px;height:14px;color:#94a3b8;margin-left:auto;"></i>
+      </button>
+    </div>
+
+    <!-- Sign Out -->
+    <div class="sidebar-footer">
+      <button onclick="handleSignOut()" class="sidebar-signout-btn">
+        <i data-lucide="log-out" style="width:15px;height:15px;"></i>
+        Sign Out
+      </button>
+    </div>
+  </aside>
+
+  <!-- ========================================================
+       MAIN BODY
+       ======================================================== -->
+  <div class="app-body">
+    <div class="app-container">
+
+      <!-- TODAY'S ROLE DASHBOARD (dynamic) -->
+      <div id="roleDashboardContainer" style="margin-bottom:1.5rem;"></div>
+
+
+
+    </div><!-- /app-container -->
+  </div><!-- /app-body -->
+
+  <!-- Toast Container -->
+  <div id="toastContainer"></div>
+
+  <!-- ========================================================
+       MODALS
+       ======================================================== -->
+
+  <!-- Modal: Schedule Revision Commit -->
+  <div id="scheduleCommitModal" class="modal-overlay hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title">
+            <i data-lucide="git-commit" style="width:16px;height:16px;display:inline;vertical-align:middle;color:#d97706;margin-right:6px;"></i>
+            Create Schedule Revision (Git Commit)
+          </div>
+          <p style="font-size:0.75rem;color:#64748b;margin-top:0.25rem;">Every revision is recorded with author, changed value, and variation order reference.</p>
+        </div>
+        <button onclick="closeScheduleCommitModal()" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.875rem;">
+        <div class="form-group">
+          <label class="form-label">Target Activity to Revise</label>
+          <select id="commitActivitySelect" class="form-control"></select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+          <div class="form-group">
+            <label class="form-label">Field to Change</label>
+            <select id="commitFieldSelect" class="form-control">
+              <option value="planned_finish">Planned Finish Date</option>
+              <option value="planned_start">Planned Start Date</option>
+              <option value="planned_duration_days">Planned Duration (Days)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">New Value</label>
+            <input type="text" id="commitNewValueInput" placeholder="e.g. 2026-10-22" class="form-control">
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Commit Message</label>
+          <input type="text" id="commitMessageInput" placeholder="e.g. Shift Pier 14 Concreting by 3 days due to monsoon" class="form-control">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Reason / Variation Order Reference</label>
+          <input type="text" id="commitReasonInput" placeholder="e.g. Rain delay — VO-RAIN-001" class="form-control">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button onclick="closeScheduleCommitModal()" class="btn btn-ghost">Cancel</button>
+        <button onclick="submitScheduleCommit()" class="btn btn-primary">Commit Revision</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Import Schedule -->
+  <div id="importScheduleModal" class="modal-overlay hidden">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <i data-lucide="upload" style="width:16px;height:16px;display:inline;vertical-align:middle;color:#1c64f2;margin-right:6px;"></i>
+          Import External Schedule
+        </div>
+        <button onclick="closeImportModal()" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.875rem;">
+        <p style="font-size:0.875rem;color:#475569;">Normalize a Primavera P6 XER, MS Project MPP, or Excel/CSV schedule into the internal WBS model.</p>
+        <div class="form-group">
+          <label class="form-label">Import Format</label>
+          <select id="importFormatSelect" class="form-control">
+            <option value="csv">Excel / CSV Schedule Template</option>
+            <option value="xer">Primavera P6 (.XER)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Schedule File</label>
+          <input type="file" id="scheduleFileInput" class="form-control" style="padding:0.5rem;">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button onclick="closeImportModal()" class="btn btn-ghost">Cancel</button>
+        <button onclick="uploadScheduleFile()" class="btn btn-primary">Import &amp; Normalize</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Activity 360° Traceability -->
+  <div id="activityTraceabilityModal" class="modal-overlay hidden">
+    <div class="modal-box" style="max-width:720px;">
+      <div class="modal-header">
+        <div>
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#1c64f2;margin-bottom:4px;">Central Traceability — Activity 360°</div>
+          <div class="modal-title" id="traceActivityTitle">Activity Traceability</div>
+          <div style="font-size:0.75rem;color:#64748b;margin-top:0.25rem;" id="traceWbsLocation"></div>
+        </div>
+        <button onclick="closeTraceabilityModal()" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:grid;grid-template-columns:1fr;gap:1rem;">
+          <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:1rem;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#1e40af;margin-bottom:0.5rem;">1. What Was Planned?</div>
+            <div id="tracePlannedBox" style="font-size:0.875rem;color:#1e3a8a;display:flex;flex-direction:column;gap:0.25rem;"></div>
+          </div>
+          <div style="background:#f0fdf4;border:1px solid #6ee7b7;border-radius:8px;padding:1rem;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#065f46;margin-bottom:0.5rem;">2. What Actually Happened?</div>
+            <div id="traceActualBox" style="font-size:0.875rem;color:#064e3b;display:flex;flex-direction:column;gap:0.25rem;"></div>
+          </div>
+          <div id="traceFieldLogs" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:1rem;"></div>
+          <div id="traceHindrances" style="background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:1rem;"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button onclick="closeTraceabilityModal()" class="btn btn-ghost">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Team Member (Single Form) -->
+  <div id="addMemberModal" class="modal-overlay hidden">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title">
+            <i data-lucide="user-plus" style="width:16px;height:16px;display:inline;vertical-align:middle;color:#1c64f2;margin-right:6px;"></i>
+            Add Team Member to Project
+          </div>
+          <p style="font-size:0.75rem;color:#64748b;margin-top:0.25rem;">The new member will be provisioned and assigned to this project workspace.</p>
+        </div>
+        <button onclick="closeAddMemberModal()" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.875rem;">
+
+        <!-- Provisioning note -->
+        <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:0.75rem 1rem;font-size:0.8125rem;color:#1e40af;display:flex;gap:0.5rem;align-items:flex-start;">
+          <i data-lucide="info" style="width:14px;height:14px;flex-shrink:0;margin-top:1px;"></i>
+          <span>You are acting as <strong id="addMemberAsRole">Project Manager</strong>. You can add field staff and office engineers to this project.</span>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+          <div class="form-group" style="grid-column:1/-1;">
+            <label class="form-label">Full Name <span style="color:#e02424;">*</span></label>
+            <input type="text" id="addMemberName" placeholder="e.g. Suresh Kumar Sharma" class="form-control">
+          </div>
+          <div class="form-group">
+            <label class="form-label">10-Digit Mobile Number <span style="color:#e02424;">*</span></label>
+            <input type="tel" id="addMemberPhone" placeholder="9876543210" maxlength="10" class="form-control">
+            <span style="font-size:0.6875rem;color:#64748b;margin-top:0.25rem;">Required for all. Field login uses mobile + PIN.</span>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Email Address <span style="color:#94a3b8;font-weight:400;">(Optional for field roles)</span></label>
+            <input type="email" id="addMemberEmail" placeholder="engineer@company.com" class="form-control">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Role <span style="color:#e02424;">*</span></label>
+            <select id="addMemberRole" class="form-control">
+              <option value="">— Select Role —</option>
+              <option value="PLANNING_ENGINEER">Planning Engineer (SCHEDULE_CONTROLLER)</option>
+              <option value="DESIGN_ENGINEER">Structural Engineer (DESIGN_AUTHORITY)</option>
+              <option value="SAFETY_OFFICER">Safety Officer (SAFETY_INSPECTOR)</option>
+              <option value="SITE_SUPERVISOR">Site Supervisor (FIELD_REPORTER)</option>
+              <option value="GANG_LEADER">Gang Leader / Crew Lead (CREW_LEAD)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Department <span style="color:#e02424;">*</span></label>
+            <select id="addMemberDept" class="form-control">
+              <option value="Civil">Civil</option>
+              <option value="Piping">Piping</option>
+              <option value="Electrical">Electrical</option>
+              <option value="HSE">HSE / Safety</option>
+              <option value="Planning">Planning &amp; Controls</option>
+              <option value="Structural">Structural Engineering</option>
+              <option value="Labour">Labour / Gang</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Assigned WBS / Spatial Tag <span style="color:#94a3b8;font-weight:400;">(Optional)</span></label>
+            <input type="text" id="addMemberSpatial" placeholder="e.g. Pier P1–P5, Foundation, Site-Wide" class="form-control">
+          </div>
+        </div>
+
+        <!-- Validation feedback -->
+        <div id="addMemberValidationBox" class="hidden" style="background:#fdf2f2;border:1px solid #fca5a5;border-radius:6px;padding:0.75rem 1rem;font-size:0.8125rem;color:#c81e1e;"></div>
+        <div id="addMemberSuccessBox" class="hidden" style="background:#f0fdf4;border:1px solid #6ee7b7;border-radius:6px;padding:0.75rem 1rem;font-size:0.8125rem;color:#065f46;display:flex;align-items:center;gap:0.5rem;">
+          <i data-lucide="check-circle" style="width:15px;height:15px;"></i>
+          <span id="addMemberSuccessMsg"></span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button onclick="closeAddMemberModal()" class="btn btn-ghost">Cancel</button>
+        <button onclick="submitAddMember()" class="btn btn-primary">
+          <i data-lucide="user-plus" style="width:15px;height:15px;"></i>
+          Provision &amp; Add to Project
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Bulk Roster Upload -->
+  <div id="bulkUploadModal" class="modal-overlay hidden">
+    <div class="modal-box" style="max-width:600px;">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title">
+            <i data-lucide="upload" style="width:16px;height:16px;display:inline;vertical-align:middle;color:#057a55;margin-right:6px;"></i>
+            Bulk Roster Upload (Excel/CSV)
+          </div>
+          <p style="font-size:0.75rem;color:#64748b;margin-top:0.25rem;">Zero-shift architecture: columns are read by header name, not position. All rows validated before database commit.</p>
+        </div>
+        <button onclick="closeBulkUploadModal()" class="modal-close">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:1rem;">
+
+        <!-- Step indicators -->
+        <div style="display:flex;align-items:center;gap:0.5rem;font-size:0.75rem;font-weight:600;">
+          <span id="bulkStep1Badge" class="step-badge step-badge--active">1. Download Template</span>
+          <span style="color:#cbd5e1;">→</span>
+          <span id="bulkStep2Badge" class="step-badge">2. Upload File</span>
+          <span style="color:#cbd5e1;">→</span>
+          <span id="bulkStep3Badge" class="step-badge">3. Review &amp; Confirm</span>
+        </div>
+
+        <!-- Step 1 -->
+        <div id="bulkStepPanel1">
+          <div style="background:#f0fdf4;border:1px solid #6ee7b7;border-radius:8px;padding:1rem;">
+            <div style="font-weight:700;color:#065f46;margin-bottom:0.5rem;">Required Column Headers (Locked Template)</div>
+            <div style="font-family:monospace;font-size:0.75rem;background:#fff;border:1px solid #bbf7d0;border-radius:4px;padding:0.625rem;color:#1e293b;">
+              full_name &nbsp;|&nbsp; phone &nbsp;|&nbsp; email &nbsp;|&nbsp; role &nbsp;|&nbsp; department &nbsp;|&nbsp; spatial_tag
+            </div>
+            <div style="margin-top:0.75rem;font-size:0.8125rem;color:#065f46;">
+              • <strong>phone</strong>: 10-digit Indian mobile (6–9 prefix required)<br>
+              • <strong>role</strong>: Must match exactly: SITE_SUPERVISOR, GANG_LEADER, SAFETY_OFFICER, PLANNING_ENGINEER, DESIGN_ENGINEER<br>
+              • <strong>spatial_tag</strong>: Must match an existing WBS node (e.g. Pier-14, Foundation)
+            </div>
+            <button onclick="downloadRosterTemplate()" class="btn btn-success" style="margin-top:0.875rem;">
+              <i data-lucide="download" style="width:15px;height:15px;"></i>
+              Download Official Roster Template (.csv)
+            </button>
+          </div>
+          <div style="margin-top:0.875rem;">
+            <button onclick="setBulkStep(2)" class="btn btn-primary btn-sm">Next: Upload File →</button>
+          </div>
+        </div>
+
+        <!-- Step 2 -->
+        <div id="bulkStepPanel2" class="hidden">
+          <div class="form-group">
+            <label class="form-label">Upload Roster File (CSV or Excel)</label>
+            <input type="file" id="bulkRosterFile" class="form-control" accept=".csv,.xlsx,.xls" style="padding:0.5rem;">
+          </div>
+          <div style="display:flex;gap:0.5rem;margin-top:0.75rem;">
+            <button onclick="setBulkStep(1)" class="btn btn-ghost btn-sm">← Back</button>
+            <button onclick="parseBulkRoster()" class="btn btn-primary btn-sm">Validate &amp; Preview →</button>
+          </div>
+        </div>
+
+        <!-- Step 3 Preview -->
+        <div id="bulkStepPanel3" class="hidden">
+          <div style="font-size:0.8125rem;font-weight:600;color:#334155;margin-bottom:0.5rem;" id="bulkPreviewSummary"></div>
+          <div id="bulkPreviewTable" style="max-height:280px;overflow-y:auto;"></div>
+          <div style="display:flex;gap:0.5rem;margin-top:0.875rem;">
+            <button onclick="setBulkStep(2)" class="btn btn-ghost btn-sm">← Change File</button>
+            <button id="bulkConfirmBtn" onclick="confirmBulkUpload()" class="btn btn-success btn-sm" disabled>
+              <i data-lucide="check" style="width:14px;height:14px;"></i>
+              Confirm &amp; Save All Valid Rows
+            </button>
+          </div>
+        </div>
+
+      </div>
+      <div class="modal-footer">
+        <button onclick="closeBulkUploadModal()" class="btn btn-ghost">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script src="/static/i18n.js"></script>
+  <script src="/static/app.js"></script>
+
+</body>
+</html>

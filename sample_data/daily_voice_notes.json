@@ -1,0 +1,53 @@
+[
+  {
+    "id": "NOTE-01",
+    "supervisor": "Amit Verma (SS-001)",
+    "timestamp": "2026-10-02 16:15",
+    "transcript": "Pier 14 ka shuttering 4 baje complete ho gaya, rain ki wajah se concrete nahi hua.",
+    "expected_extraction": {
+      "location": "Pier 14",
+      "activity": "Shuttering",
+      "status": "COMPLETED",
+      "time": "16:00",
+      "hindrance": "Rain",
+      "next_activity": "Concrete"
+    }
+  },
+  {
+    "id": "NOTE-02",
+    "supervisor": "Amit Verma (SS-001)",
+    "timestamp": "2026-10-02 14:30",
+    "transcript": "Pile P1 tremie concrete pouring 40 m3 complete ho gaya, mixer pump mast chal raha tha.",
+    "expected_extraction": {
+      "location": "Pile P1",
+      "activity": "Concreting",
+      "status": "COMPLETED",
+      "quantity": 40.0,
+      "unit": "m³"
+    }
+  },
+  {
+    "id": "NOTE-03",
+    "supervisor": "Amit Verma (SS-001)",
+    "timestamp": "2026-10-02 11:00",
+    "transcript": "Pier 15 shuttering formwork started at 9 am, 5 helpers and 3 carpenters on site.",
+    "expected_extraction": {
+      "location": "Pier 15",
+      "activity": "Shuttering",
+      "status": "IN_PROGRESS",
+      "time": "9:00"
+    }
+  },
+  {
+    "id": "NOTE-04",
+    "supervisor": "Amit Verma (SS-001)",
+    "timestamp": "2026-10-02 17:45",
+    "transcript": "Span 14 girder launching halted due to heavy rain and high wind speeds on crane boom.",
+    "expected_extraction": {
+      "location": "Span 14",
+      "activity": "Girder",
+      "status": "STOPPED",
+      "hindrance": "Rain"
+    }
+  }
+]

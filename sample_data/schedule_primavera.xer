@@ -1,0 +1,14 @@
+ERMHDR	21.12	2026-10-02	XER	NH-48 PACKAGE 3 VIADUCT
+%T	PROJWBS
+%F	wbs_id	proj_id	parent_wbs_id	wbs_short_name	wbs_name
+%R	101	1	0	WBS-CIVIL	Civil Infrastructure Package
+%R	102	1	101	WBS-FOUND	Deep Foundation Piles
+%R	103	1	101	WBS-SUB	Piers and Substructure
+%R	104	1	101	WBS-SUPER	Precast Girders & Deck
+%T	TASK
+%F	task_id	proj_id	wbs_id	task_code	task_name	target_start_date	target_end_date	target_drtn_hr_cnt
+%R	201	1	102	ACT-P6-PIL3	P3 Bored Piling Drilling	2026-10-05 08:00	2026-10-10 17:00	40.0
+%R	202	1	103	ACT-P6-P17S	Pier 17 Column Shuttering	2026-10-12 08:00	2026-10-16 17:00	32.0
+%R	203	1	103	ACT-P6-P17C	Pier 17 High-Strength Concrete	2026-10-17 08:00	2026-10-19 17:00	16.0
+%R	204	1	104	ACT-P6-GIR4	Span 16 Precast Girder Launching	2026-10-20 08:00	2026-10-27 17:00	56.0
+%E

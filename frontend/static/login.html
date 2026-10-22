@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIH26122 — Secure Portal Access</title>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="/static/login.css">
+</head>
+<body>
+
+  <!-- ======================================================
+       GATEWAY PAGE
+       ====================================================== -->
+  <div class="gateway">
+
+    <!-- LEFT: Portal Identity -->
+    <div class="gateway__left">
+      <div class="gateway__emblem">
+        <div class="gateway__emblem-badge">
+          <i data-lucide="hard-hat" style="width:28px;height:28px;color:white;"></i>
+        </div>
+        <div>
+          <div class="gateway__emblem-code">SIH26122</div>
+          <div class="gateway__emblem-name">National Infrastructure Portal</div>
+        </div>
+      </div>
+
+      <div class="gateway__headline">
+        Infrastructure Execution &amp;<br>Schedule-Linking System
+      </div>
+      <div class="gateway__tagline">
+        Planning-to-Execution Bridge for India's Critical Infrastructure Projects
+      </div>
+
+      <div class="gateway__capabilities">
+        <div class="gateway__cap-item">
+          <div class="gateway__cap-icon">
+            <i data-lucide="mic" style="width:18px;height:18px;color:#1c64f2;"></i>
+          </div>
+          <div>
+            <div class="gateway__cap-title">Multimodal Field Ingestion</div>
+            <div class="gateway__cap-body">Hinglish voice transcripts, DPR text, photo proof — captured from the site and auto-structured.</div>
+          </div>
+        </div>
+        <div class="gateway__cap-item">
+          <div class="gateway__cap-icon">
+            <i data-lucide="layers" style="width:18px;height:18px;color:#1c64f2;"></i>
+          </div>
+          <div>
+            <div class="gateway__cap-title">Semantic L1–L6 WBS Auto-Linking</div>
+            <div class="gateway__cap-body">AI extracts location, activity, and progress — and links it to the correct WBS node with confidence scoring.</div>
+          </div>
+        </div>
+        <div class="gateway__cap-item">
+          <div class="gateway__cap-icon">
+            <i data-lucide="git-branch" style="width:18px;height:18px;color:#1c64f2;"></i>
+          </div>
+          <div>
+            <div class="gateway__cap-title">Git-Style Schedule Version Control</div>
+            <div class="gateway__cap-body">Every revision carries an immutable commit, author, reason, and variation order reference. Full blame history.</div>
+          </div>
+        </div>
+        <div class="gateway__cap-item">
+          <div class="gateway__cap-icon">
+            <i data-lucide="package" style="width:18px;height:18px;color:#1c64f2;"></i>
+          </div>
+          <div>
+            <div class="gateway__cap-title">Statutory Hindrance &amp; Material Tally</div>
+            <div class="gateway__cap-body">Auto-triggered purchase requests, safety stop-work dispatch, and contractual EoT hindrance registers.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="gateway__restricted">
+        <i data-lucide="lock" style="width:13px;height:13px;flex-shrink:0;color:#475569;"></i>
+        <span>Restricted Enterprise System. Accounts are provisioned by your Project Administrator (EPC Head Office / NHAI IT Cell). No self-registration available.</span>
+      </div>
+
+      <!-- Provisioning chain visual -->
+      <div class="gateway__chain">
+        <div class="gateway__chain-title">Account Provisioning Chain</div>
+        <div class="gateway__chain-steps">
+          <div class="gateway__chain-step">
+            <div class="gateway__chain-step__badge gateway__chain-step__badge--govt">GOV</div>
+            <div>
+              <div class="gateway__chain-step__role">Platform Super-Admin</div>
+              <div class="gateway__chain-step__creates">Creates → Project Manager &amp; Minister accounts on tender award</div>
+            </div>
+          </div>
+          <div class="gateway__chain-arrow">↓</div>
+          <div class="gateway__chain-step">
+            <div class="gateway__chain-step__badge gateway__chain-step__badge--pm">PM</div>
+            <div>
+              <div class="gateway__chain-step__role">Project Manager (PROJECT_ADMIN)</div>
+              <div class="gateway__chain-step__creates">Creates → Planning Engineer, Safety Officer, Structural Engineer</div>
+            </div>
+          </div>
+          <div class="gateway__chain-arrow">↓</div>
+          <div class="gateway__chain-step">
+            <div class="gateway__chain-step__badge gateway__chain-step__badge--pe">PE</div>
+            <div>
+              <div class="gateway__chain-step__role">Planning Engineer / Project Manager</div>
+              <div class="gateway__chain-step__creates">Creates → Site Supervisors, Gang Leaders (assigned to Pier/Section)</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RIGHT: Login Box -->
+    <div class="gateway__right">
+      <div class="login-box">
+        <div class="login-box__header">
+          <div class="login-box__title">Secure Portal Access</div>
+          <div class="login-box__subtitle">Sign in to your project workspace</div>
+        </div>
+
+        <!-- Login method tabs -->
+        <div class="login-tabs">
+          <button id="loginTabOffice" onclick="setLoginTab('office')" class="login-tab login-tab--active">
+            <i data-lucide="laptop" style="width:14px;height:14px;"></i>
+            Office Login
+          </button>
+          <button id="loginTabField" onclick="setLoginTab('field')" class="login-tab">
+            <i data-lucide="smartphone" style="width:14px;height:14px;"></i>
+            Field OTP Login
+          </button>
+        </div>
+
+        <!-- Office Login Form -->
+        <form id="officeLoginForm" class="login-form" onsubmit="handleOfficeLogin(event)">
+          <div class="login-form__notice">
+            <i data-lucide="info" style="width:13px;height:13px;color:#1c64f2;flex-shrink:0;"></i>
+            For: Minister, Project Manager, Planning Engineer, Structural Engineer
+          </div>
+          <div class="form-group-login">
+            <label class="form-label-login">Official Email Address</label>
+            <div class="input-icon-wrap">
+              <i data-lucide="mail" class="input-icon" style="width:16px;height:16px;"></i>
+              <input type="email" id="officeEmail" class="form-input-login" placeholder="yourname@nhai.gov.in" value="ananya.deshmukh@ltengineering.com">
+            </div>
+          </div>
+          <div class="form-group-login">
+            <label class="form-label-login">Password</label>
+            <div class="input-icon-wrap">
+              <i data-lucide="lock" class="input-icon" style="width:16px;height:16px;"></i>
+              <input type="password" id="officePassword" class="form-input-login" placeholder="••••••••" value="demo1234">
+            </div>
+          </div>
+          <button type="submit" class="login-btn">
+            <i data-lucide="log-in" style="width:16px;height:16px;"></i>
+            Sign In to Portal
+          </button>
+        </form>
+
+        <!-- Field Login Form -->
+        <form id="fieldLoginForm" class="login-form hidden" onsubmit="handleFieldLogin(event)">
+          <div class="login-form__notice login-form__notice--green">
+            <i data-lucide="info" style="width:13px;height:13px;color:#057a55;flex-shrink:0;"></i>
+            For: Site Supervisor, Safety Officer, Gang Leader — no email required
+          </div>
+          <div class="form-group-login">
+            <label class="form-label-login">10-Digit Mobile Number</label>
+            <div class="input-icon-wrap">
+              <i data-lucide="phone" class="input-icon" style="width:16px;height:16px;"></i>
+              <input type="tel" id="fieldPhone" class="form-input-login" placeholder="9876543210" maxlength="10" value="9876501001">
+            </div>
+          </div>
+          <div class="form-group-login">
+            <label class="form-label-login">4-Digit PIN</label>
+            <div class="input-icon-wrap">
+              <i data-lucide="hash" class="input-icon" style="width:16px;height:16px;"></i>
+              <input type="password" id="fieldPin" class="form-input-login" placeholder="••••" maxlength="4" value="5678">
+            </div>
+          </div>
+          <button type="submit" class="login-btn login-btn--green">
+            <i data-lucide="log-in" style="width:16px;height:16px;"></i>
+            Verify &amp; Sign In
+          </button>
+        </form>
+
+        <!-- Divider -->
+        <div class="login-divider">
+          <span class="login-divider__line"></span>
+          <span class="login-divider__text">HACKATHON DEMO — INSTANT ROLE LOGIN</span>
+          <span class="login-divider__line"></span>
+        </div>
+
+        <!-- Demo Quick-Switch -->
+        <div class="demo-switcher">
+          <div class="demo-switcher__label">
+            <i data-lucide="zap" style="width:12px;height:12px;color:#d97706;"></i>
+            Click any role to enter the dashboard instantly — no credentials needed during evaluation
+          </div>
+          <div class="demo-switcher__grid">
+            <button onclick="demoLogin('EXECUTIVE_CLIENT')" class="demo-role-btn demo-role-btn--exec">
+              <i data-lucide="eye" style="width:14px;height:14px;"></i>
+              <span>Minister / NHAI</span>
+              <small>Rajesh Sharma</small>
+            </button>
+            <button onclick="demoLogin('PROJECT_MANAGER')" class="demo-role-btn demo-role-btn--pm">
+              <i data-lucide="briefcase" style="width:14px;height:14px;"></i>
+              <span>Project Manager</span>
+              <small>Vikram Malhotra</small>
+            </button>
+            <button onclick="demoLogin('PLANNING_ENGINEER')" class="demo-role-btn demo-role-btn--pe">
+              <i data-lucide="calendar-range" style="width:14px;height:14px;"></i>
+              <span>Planning Engineer</span>
+              <small>Ananya Deshmukh</small>
+            </button>
+            <button onclick="demoLogin('DESIGN_ENGINEER')" class="demo-role-btn demo-role-btn--de">
+              <i data-lucide="ruler" style="width:14px;height:14px;"></i>
+              <span>Structural Engr.</span>
+              <small>Dr. S. K. Roy</small>
+            </button>
+            <button onclick="demoLogin('SITE_SUPERVISOR')" class="demo-role-btn demo-role-btn--ss">
+              <i data-lucide="hard-hat" style="width:14px;height:14px;"></i>
+              <span>Site Supervisor</span>
+              <small>Amit Verma</small>
+            </button>
+            <button onclick="demoLogin('SAFETY_OFFICER')" class="demo-role-btn demo-role-btn--so">
+              <i data-lucide="shield-alert" style="width:14px;height:14px;"></i>
+              <span>Safety Officer</span>
+              <small>Rakesh Singh</small>
+            </button>
+            <button onclick="demoLogin('GANG_LEADER')" class="demo-role-btn demo-role-btn--gl" style="grid-column:1/-1;">
+              <i data-lucide="users" style="width:14px;height:14px;"></i>
+              <span>Gang Leader / Crew Lead</span>
+              <small>Ramdas Manjhi</small>
+            </button>
+          </div>
+        </div>
+
+        <!-- Footer notice -->
+        <div class="login-box__footer">
+          <i data-lucide="shield" style="width:12px;height:12px;color:#64748b;flex-shrink:0;"></i>
+          Authorised access only. All activity is logged and audited under NHAI IT Security Policy.
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    lucide.createIcons();
+
+    function setLoginTab(tab) {
+      const officeForm = document.getElementById('officeLoginForm');
+      const fieldForm  = document.getElementById('fieldLoginForm');
+      const officeBtn  = document.getElementById('loginTabOffice');
+      const fieldBtn   = document.getElementById('loginTabField');
+
+      if (tab === 'office') {
+        officeForm.classList.remove('hidden');
+        fieldForm.classList.add('hidden');
+        officeBtn.classList.add('login-tab--active');
+        fieldBtn.classList.remove('login-tab--active');
+      } else {
+        fieldForm.classList.remove('hidden');
+        officeForm.classList.add('hidden');
+        fieldBtn.classList.add('login-tab--active');
+        officeBtn.classList.remove('login-tab--active');
+      }
+    }
+
+    function handleOfficeLogin(e) {
+      e.preventDefault();
+      // Map email → role for demo
+      const email = document.getElementById('officeEmail').value;
+      const roleMap = {
+        'ananya.deshmukh@ltengineering.com':  'PLANNING_ENGINEER',
+        'vikram.malhotra@ltengineering.com':   'PROJECT_MANAGER',
+        'rajesh.sharma@nhai.gov.in':           'EXECUTIVE_CLIENT',
+        'skroy@ltengineering.com':             'DESIGN_ENGINEER',
+      };
+      const role = roleMap[email] || 'PLANNING_ENGINEER';
+      enterPortal(role);
+    }
+
+    function handleFieldLogin(e) {
+      e.preventDefault();
+      const phone = document.getElementById('fieldPhone').value;
+      const roleMap = {
+        '9876501001': 'SITE_SUPERVISOR',
+        '9876501002': 'GANG_LEADER',
+        '9876501003': 'SAFETY_OFFICER',
+      };
+      const role = roleMap[phone] || 'SITE_SUPERVISOR';
+      enterPortal(role);
+    }
+
+    function demoLogin(role) {
+      enterPortal(role);
+    }
+
+    function enterPortal(role) {
+      sessionStorage.setItem('sih_role', role);
+      sessionStorage.setItem('sih_auth', '1');
+      window.location.href = '/';
+    }
+  </script>
+</body>
+</html>

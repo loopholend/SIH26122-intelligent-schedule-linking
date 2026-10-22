@@ -1,0 +1,9 @@
+wbs_code,level,wbs_title,activity_code,activity_title,planned_start,planned_finish,duration_days,critical_path,measurement_method,planned_qty,unit,spatial_tag
+1,1,NH-48 Elevated Viaduct Project,,,,,,,,,,Ch 42+000 to Ch 48+500
+1.1,2,Foundation Works,ACT-P2-DRIL,P2 Bored Piling Rig Drilling,2026-10-02,2026-10-07,5,0,QUANTITY,48,RM,Pile P2
+1.1,2,Foundation Works,ACT-P2-REBAR,P2 Rebar Cage Lowering,2026-10-07,2026-10-09,2,0,MILESTONE,100,%,Pile P2
+1.1,2,Foundation Works,ACT-P2-CONC,P2 Tremie Concrete M35 Pour,2026-10-09,2026-10-11,2,0,QUANTITY,55,m³,Pile P2
+1.2,2,Substructure Works,ACT-P16-REBAR,Pier 16 Rebar Binding,2026-10-10,2026-10-14,4,0,MILESTONE,100,%,Pier 16
+1.2,2,Substructure Works,ACT-P16-SHUT,Pier 16 Shuttering & Staging,2026-10-14,2026-10-18,4,0,MILESTONE,100,%,Pier 16
+1.2,2,Substructure Works,ACT-P16-CONC,Pier 16 High-Grade Concreting,2026-10-18,2026-10-21,3,1,QUANTITY,65,m³,Pier 16
+1.3,2,Superstructure Works,ACT-SP15-GIRD,Span 15 Precast Girder Launching,2026-10-22,2026-10-28,6,1,QUANTITY,4,Nos,Span 15
