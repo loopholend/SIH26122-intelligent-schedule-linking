@@ -21,7 +21,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
-import { ROLE_DEFINITIONS } from '../constants/roles';
+import { ROLE_DEFINITIONS, toCanonicalRole } from '../constants/roles';
 
 export default function LoginGateway({ onLoginSuccess }) {
   const [activeTab, setActiveTab] = useState('office'); // 'office' | 'field'
@@ -46,10 +46,10 @@ export default function LoginGateway({ onLoginSuccess }) {
     );
 
     if (matchedRole) {
-      onLoginSuccess(matchedRole);
+      onLoginSuccess(toCanonicalRole(matchedRole));
     } else {
       // Default to Planning Engineer if not exact match for demo
-      onLoginSuccess('PLANNING_ENGINEER');
+      onLoginSuccess('SCHEDULE_CONTROLLER');
     }
   };
 
@@ -68,10 +68,10 @@ export default function LoginGateway({ onLoginSuccess }) {
     );
 
     if (matchedRole) {
-      onLoginSuccess(matchedRole);
+      onLoginSuccess(toCanonicalRole(matchedRole));
     } else {
       // Default to Site Supervisor for demo if not found
-      onLoginSuccess('SITE_SUPERVISOR');
+      onLoginSuccess('FIELD_REPORTER');
     }
   };
 
@@ -336,7 +336,7 @@ export default function LoginGateway({ onLoginSuccess }) {
             <div className="demo-switcher__grid">
               <button
                 type="button"
-                onClick={() => onLoginSuccess('EXECUTIVE_CLIENT')}
+                onClick={() => onLoginSuccess('EXECUTIVE_AUDITOR')}
                 className="demo-role-btn demo-role-btn--exec"
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
@@ -348,7 +348,7 @@ export default function LoginGateway({ onLoginSuccess }) {
 
               <button
                 type="button"
-                onClick={() => onLoginSuccess('PROJECT_MANAGER')}
+                onClick={() => onLoginSuccess('PROJECT_ADMIN')}
                 className="demo-role-btn demo-role-btn--pm"
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
@@ -360,7 +360,7 @@ export default function LoginGateway({ onLoginSuccess }) {
 
               <button
                 type="button"
-                onClick={() => onLoginSuccess('PLANNING_ENGINEER')}
+                onClick={() => onLoginSuccess('SCHEDULE_CONTROLLER')}
                 className="demo-role-btn demo-role-btn--pe"
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
@@ -372,7 +372,7 @@ export default function LoginGateway({ onLoginSuccess }) {
 
               <button
                 type="button"
-                onClick={() => onLoginSuccess('DESIGN_ENGINEER')}
+                onClick={() => onLoginSuccess('DESIGN_AUTHORITY')}
                 className="demo-role-btn demo-role-btn--de"
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
@@ -384,7 +384,7 @@ export default function LoginGateway({ onLoginSuccess }) {
 
               <button
                 type="button"
-                onClick={() => onLoginSuccess('SITE_SUPERVISOR')}
+                onClick={() => onLoginSuccess('FIELD_REPORTER')}
                 className="demo-role-btn demo-role-btn--ss"
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
@@ -396,7 +396,7 @@ export default function LoginGateway({ onLoginSuccess }) {
 
               <button
                 type="button"
-                onClick={() => onLoginSuccess('SAFETY_OFFICER')}
+                onClick={() => onLoginSuccess('SAFETY_INSPECTOR')}
                 className="demo-role-btn demo-role-btn--so"
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
@@ -408,7 +408,7 @@ export default function LoginGateway({ onLoginSuccess }) {
 
               <button
                 type="button"
-                onClick={() => onLoginSuccess('GANG_LEADER')}
+                onClick={() => onLoginSuccess('CREW_LEAD')}
                 className="demo-role-btn demo-role-btn--gl"
                 style={{ gridColumn: '1 / -1' }}
               >

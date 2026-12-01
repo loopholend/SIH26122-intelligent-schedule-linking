@@ -17,15 +17,15 @@ def create_wbs_node(project_id: str, parent_id: str, wbs_code: str, level: int, 
     conn.close()
     return {"node_id": node_id, "wbs_code": wbs_code, "title": title, "level": level}
 
-def create_activity(wbs_node_id: str, code: str, title: str, planned_start: str, planned_finish: str, planned_duration_days: float, is_critical_path: bool = False, measurement_method: str = "PERCENTAGE", planned_quantity: float = 100.0, quantity_unit: str = "%", dependencies: list = None) -> dict:
+def create_activity(wbs_node_id: str, code: str, title: str, planned_start: str, planned_finish: str, planned_duration_days: float, is_critical_path: bool = False, measurement_method: str = "PERCENTAGE", planned_quantity: float = 100.0, quantity_unit: str = "%", dependencies: list = None, department: str = "Civil", weight_percentage: float = 1.0) -> dict:
     conn = get_db_connection()
     cur = conn.cursor()
     act_id = str(uuid.uuid4())[:8]
     dep_json = json.dumps(dependencies or [])
     cur.execute("""
-    INSERT INTO activities (activity_id, wbs_node_id, code, title, planned_start, planned_finish, planned_duration_days, is_critical_path, measurement_method, planned_quantity, quantity_unit, dependencies)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (act_id, wbs_node_id, code, title, planned_start, planned_finish, planned_duration_days, 1 if is_critical_path else 0, measurement_method, planned_quantity, quantity_unit, dep_json))
+    INSERT INTO activities (activity_id, wbs_node_id, code, title, planned_start, planned_finish, planned_duration_days, is_critical_path, measurement_method, planned_quantity, quantity_unit, dependencies, department, weight_percentage)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (act_id, wbs_node_id, code, title, planned_start, planned_finish, planned_duration_days, 1 if is_critical_path else 0, measurement_method, planned_quantity, quantity_unit, dep_json, department, weight_percentage))
     conn.commit()
     conn.close()
     return {"activity_id": act_id, "code": code, "title": title}
@@ -453,3 +453,85 @@ def import_schedule_from_xer(project_id: str, xer_text: str):
             created_tasks += 1
 
     return {"status": "success", "imported_wbs": len(wbs_map), "imported_tasks": created_tasks}
+
+
+def list_drawings(project_id: str) -> list:
+    conn = get_db_connection()
+    rows = conn.cursor().execute(
+        "SELECT * FROM construction_drawings WHERE project_id = ? ORDER BY created_at DESC",
+        (project_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def create_drawing(project_id: str, code: str, title: str, revision: str, discipline: str, spatial_tag: str, uploaded_by: str) -> dict:
+    conn = get_db_connection()
+    cur = conn.cursor()
+    dwg_id = "DWG-" + str(uuid.uuid4())[:6]
+    today = datetime.now().strftime("%Y-%m-%d")
+    cur.execute(
+        """
+        INSERT INTO construction_drawings (drawing_id, project_id, code, title, revision, discipline, spatial_tag, status, inspection_status, uploaded_by, issue_date)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'ISSUED_FOR_CONSTRUCTION', 'PENDING_REVIEW', ?, ?)
+        """,
+        (dwg_id, project_id, code.strip(), title.strip(), revision, discipline, spatial_tag, uploaded_by, today),
+    )
+    conn.commit()
+    row = cur.execute("SELECT * FROM construction_drawings WHERE drawing_id = ?", (dwg_id,)).fetchone()
+    conn.close()
+    return dict(row)
+
+
+def inspect_drawing(drawing_id: str, inspection_status: str, inspection_notes: str = None) -> dict:
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE construction_drawings SET inspection_status = ?, inspection_notes = ? WHERE drawing_id = ?",
+        (inspection_status, inspection_notes or "", drawing_id),
+    )
+    conn.commit()
+    row = cur.execute("SELECT * FROM construction_drawings WHERE drawing_id = ?", (drawing_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def list_rfis(project_id: str) -> list:
+    conn = get_db_connection()
+    rows = conn.cursor().execute(
+        "SELECT * FROM site_rfis WHERE project_id = ? ORDER BY created_at DESC",
+        (project_id,),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def create_rfi(project_id: str, subject: str, raised_by_name: str, raised_by_user_id: str) -> dict:
+    conn = get_db_connection()
+    cur = conn.cursor()
+    rfi_id = "RFI-" + str(uuid.uuid4())[:5].upper()
+    today = datetime.now().strftime("%Y-%m-%d")
+    cur.execute(
+        """
+        INSERT INTO site_rfis (rfi_id, project_id, subject, raised_by_name, raised_by_user_id, raised_date, status)
+        VALUES (?, ?, ?, ?, ?, ?, 'OPEN')
+        """,
+        (rfi_id, project_id, subject.strip(), raised_by_name, raised_by_user_id, today),
+    )
+    conn.commit()
+    row = cur.execute("SELECT * FROM site_rfis WHERE rfi_id = ?", (rfi_id,)).fetchone()
+    conn.close()
+    return dict(row)
+
+
+def respond_rfi(rfi_id: str, response_text: str, responded_by: str) -> dict:
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE site_rfis SET status = 'ANSWERED', response_text = ?, responded_by = ? WHERE rfi_id = ?",
+        (response_text.strip(), responded_by, rfi_id),
+    )
+    conn.commit()
+    row = cur.execute("SELECT * FROM site_rfis WHERE rfi_id = ?", (rfi_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None

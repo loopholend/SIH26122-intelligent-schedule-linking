@@ -39,8 +39,9 @@ def seed_role_permissions():
     for role, perms in DEFAULT_ROLE_PERMISSIONS.items():
         for p in perms:
             cur.execute("""
-            INSERT OR IGNORE INTO role_permissions (role, permission)
+            INSERT INTO role_permissions (role, permission)
             VALUES (?, ?)
+            ON CONFLICT (role, permission) DO NOTHING
             """, (role, p))
     conn.commit()
     conn.close()
@@ -75,8 +76,14 @@ def create_user(user_id: str, name: str, email: str = None, phone: str = None, d
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
-    INSERT OR REPLACE INTO users (user_id, org_id, name, email, phone, designation)
+    INSERT INTO users (user_id, org_id, name, email, phone, designation)
     VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (user_id) DO UPDATE SET
+        name = EXCLUDED.name,
+        email = EXCLUDED.email,
+        phone = EXCLUDED.phone,
+        designation = EXCLUDED.designation,
+        org_id = EXCLUDED.org_id
     """, (user_id, org_id, name, email, phone, designation))
     conn.commit()
     conn.close()

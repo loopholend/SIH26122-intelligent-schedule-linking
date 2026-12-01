@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   TrendingUp,
   DollarSign,
@@ -39,13 +39,18 @@ import {
   Lock,
   Clock,
   ArrowRight,
+  BarChart3,
 } from 'lucide-react';
-import { ROLE_DEFINITIONS } from '../constants/roles';
+import { ROLE_DEFINITIONS, ROLE_MENU_ITEMS, toCanonicalRole } from '../constants/roles';
+import NegativeValueAlertModal from './modals/NegativeValueAlertModal';
+import { api } from '../api/client';
 
 export default function SingleTaskWorkspace({
   currentRole,
   currentView,
+  permittedViewsOverride,
   isHi,
+  currentProjectId,
   progressData,
   wbsTree,
   activities,
@@ -61,6 +66,7 @@ export default function SingleTaskWorkspace({
   onVerifyLogDirectly,
   onVerifyMuster,
   onRespondSafetyAlert,
+  onPeReviewPR,
   onApprovePR,
   onSubmitSupervisorReport,
   onSubmitRoleMaterialConsumption,
@@ -74,9 +80,45 @@ export default function SingleTaskWorkspace({
   onOpenBulkUpload,
   onViewDiff,
   onInspectBlame,
+  refreshAllData,
   showToast,
+  onSelectView,
 }) {
-  const currentDef = ROLE_DEFINITIONS[currentRole] || ROLE_DEFINITIONS.PLANNING_ENGINEER;
+  const canonicalRole = toCanonicalRole(currentRole);
+  const currentDef = ROLE_DEFINITIONS[canonicalRole] || ROLE_DEFINITIONS.SCHEDULE_CONTROLLER;
+  const permittedItems = ROLE_MENU_ITEMS[canonicalRole] || [];
+  const clientPermittedViews = permittedItems.map((item) => item.id);
+  const permittedViews = Array.isArray(permittedViewsOverride) && permittedViewsOverride.length > 0
+    ? clientPermittedViews.filter((id) => permittedViewsOverride.includes(id))
+    : clientPermittedViews;
+  const isViewPermitted = permittedViews.length > 0 && permittedViews.includes(currentView);
+
+  // Negative Value & Invalid Stock Operation Alert Modal State
+  const [isNegativeModalOpen, setIsNegativeModalOpen] = useState(false);
+  const [negativeModalTitle, setNegativeModalTitle] = useState('Negative Value Blocked');
+  const [negativeModalMsg, setNegativeModalMsg] = useState('');
+
+  const triggerNegativeAlert = (msg, title = 'Negative Value Blocked') => {
+    setNegativeModalTitle(title);
+    setNegativeModalMsg(
+      msg || 'Invalid Numeric Input: Values and quantities cannot be negative. Please enter a valid non-negative number (≥ 0).'
+    );
+    setIsNegativeModalOpen(true);
+  };
+
+  const blockNegativeKey = (e) => {
+    if (e.key === '-' || e.key === 'e' || e.key === '+' || e.key === 'E') {
+      e.preventDefault();
+      triggerNegativeAlert();
+    }
+  };
+
+  // Gang Leader Custom Labor Types State
+  const [customLaborList, setCustomLaborList] = useState([]);
+  const [customCounts, setCustomCounts] = useState({});
+  const [showAddTradeForm, setShowAddTradeForm] = useState(false);
+  const [newTradeName, setNewTradeName] = useState('');
+  const [newTradeWage, setNewTradeWage] = useState('');
 
   // Local state for Supervisor forms
   const [supText, setSupText] = useState('');
@@ -106,36 +148,108 @@ export default function SingleTaskWorkspace({
   const [semiSkilled, setSemiSkilled] = useState(6);
   const [skilled, setSkilled] = useState(4);
 
-  // Local state for Department Budget allocation (PM)
-  const [deptBudgets, setDeptBudgets] = useState([
-    { dept: 'Civil & Substructure', allocated: 80.0, spent: 52.4, status: 'ON_TRACK' },
-    { dept: 'Piping & Utilities', allocated: 18.0, spent: 10.2, status: 'ON_TRACK' },
-    { dept: 'Electrical & Lighting', allocated: 12.0, spent: 7.1, status: 'ON_TRACK' },
-    { dept: 'HSE & Safety Gear', allocated: 10.0, spent: 5.1, status: 'ADEQUATE' },
-  ]);
-  const [selectedDept, setSelectedDept] = useState('Civil & Substructure');
+  // Local state for Planning Engineer Material Reorder Reviews
+  const [peAdjustedQuantities, setPeAdjustedQuantities] = useState({});
+  const [peNotesMap, setPeNotesMap] = useState({});
+
+  // Live state for Department Budget allocation (PM & Minister)
+  const [liveBudgets, setLiveBudgets] = useState([]);
+  const [selectedDept, setSelectedDept] = useState('LABOUR');
   const [newBudgetAmt, setNewBudgetAmt] = useState('');
 
-  // Local state for Structural Drawing Upload
-  const [drawings, setDrawings] = useState([
-    { id: 'DWG-001', code: 'STR-P14-REBAR-03', title: 'Pier 14 Rebar & Pier Cap Detail', rev: 'Rev 3', discipline: 'Structural', spatial: 'Pier-14', status: 'ISSUED_FOR_CONSTRUCTION', date: '2026-10-12' },
-    { id: 'DWG-002', code: 'STR-P15-SHUT-01', title: 'Pier 15 Formwork & Staging Layout', rev: 'Rev 1', discipline: 'Formwork', spatial: 'Pier-15', status: 'ISSUED_FOR_CONSTRUCTION', date: '2026-10-10' },
-    { id: 'DWG-003', code: 'STR-DK-GIRDER-02', title: 'Precast Girder Launching Scheme', rev: 'Rev 2', discipline: 'Superstructure', spatial: 'Span P14-P15', status: 'ISSUED_FOR_CONSTRUCTION', date: '2026-10-08' },
-  ]);
+  useEffect(() => {
+    if (materials.length > 0) {
+      if (!consMatId) setConsMatId(materials[0].material_id);
+      if (!restockMatId) setRestockMatId(materials[0].material_id);
+    }
+  }, [materials, consMatId, restockMatId]);
+
+  // Fetch live budgets and custom labor categories strictly inside permitted role boundaries
+  const fetchLiveBudgets = useCallback(() => {
+    const canViewBudgets = canonicalRole === 'PROJECT_ADMIN' || canonicalRole === 'EXECUTIVE_AUDITOR';
+    if (currentProjectId && canViewBudgets) {
+      api.getDepartmentBudgets(currentProjectId)
+        .then((b) => {
+          if (Array.isArray(b)) {
+            setLiveBudgets(b);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [currentProjectId, canonicalRole]);
+
+  useEffect(() => {
+    fetchLiveBudgets();
+  }, [fetchLiveBudgets, currentView, musters.length, purchaseRequests.length]);
+
+  useEffect(() => {
+    const canViewCustomCats =
+      canonicalRole === 'CREW_LEAD' ||
+      canonicalRole === 'SCHEDULE_CONTROLLER' ||
+      canonicalRole === 'PROJECT_ADMIN';
+    if (currentProjectId && canViewCustomCats) {
+      api.getCustomLaborCategories(currentProjectId)
+        .then((cats) => {
+          if (Array.isArray(cats)) {
+            setCustomLaborList(cats);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [currentProjectId, canonicalRole]);
+
+  // DB-backed state for Structural Drawings & Technical RFIs
+  const [drawings, setDrawings] = useState([]);
   const [newDwgCode, setNewDwgCode] = useState('');
   const [newDwgTitle, setNewDwgTitle] = useState('');
   const [newDwgRev, setNewDwgRev] = useState('Rev 1');
 
-  // RFIs
-  const [rfis, setRfis] = useState([
-    { id: 'RFI-042', subject: 'Pier 14 Concrete Cover Clearance', raisedBy: 'Amit Verma (Site Supervisor)', date: '2026-10-14', status: 'ANSWERED', response: 'Clear cover maintained at 50mm as per M-45 grade specification.' },
-    { id: 'RFI-043', subject: 'Anchor Bolt Spec for Bearing Pad', raisedBy: 'Amit Verma (Site Supervisor)', date: '2026-10-15', status: 'OPEN', response: '' },
-  ]);
-  const [rfiReply, setRfiReply] = useState('');
+  const [rfis, setRfis] = useState([]);
+  const [rfiReplies, setRfiReplies] = useState({});
 
-  // Calculations
-  const totalWorkers = unskilled + semiSkilled + skilled;
-  const totalWage = unskilled * 650 + semiSkilled * 850 + skilled * 1200;
+  const fetchDesignDocs = useCallback(() => {
+    const canViewDesign =
+      canonicalRole === 'DESIGN_AUTHORITY' ||
+      canonicalRole === 'FIELD_REPORTER' ||
+      canonicalRole === 'SCHEDULE_CONTROLLER' ||
+      canonicalRole === 'PROJECT_ADMIN';
+    if (!currentProjectId || !canViewDesign) return;
+    api.getDrawings(currentProjectId)
+      .then((rows) => {
+        if (Array.isArray(rows)) setDrawings(rows);
+      })
+      .catch(() => {});
+    api.getRfis(currentProjectId)
+      .then((rows) => {
+        if (Array.isArray(rows)) setRfis(rows);
+      })
+      .catch(() => {});
+  }, [currentProjectId, canonicalRole]);
+
+  useEffect(() => {
+    if (
+      currentView === 'construction-drawings' ||
+      currentView === 'site-photo-verification' ||
+      currentView === 'rfi-inbox'
+    ) {
+      fetchDesignDocs();
+    }
+  }, [fetchDesignDocs, currentView]);
+
+  // Calculations for Labour Muster (including dynamic custom labor categories)
+  const customTotalCount = customLaborList.reduce((acc, cat) => {
+    const key = cat.category_id || cat.trade_name;
+    return acc + (customCounts[key] || 0);
+  }, 0);
+
+  const customTotalWage = customLaborList.reduce((acc, cat) => {
+    const key = cat.category_id || cat.trade_name;
+    const cnt = customCounts[key] || 0;
+    return acc + cnt * (cat.daily_wage_rate || 0);
+  }, 0);
+
+  const totalWorkers = unskilled + semiSkilled + skilled + customTotalCount;
+  const totalWage = unskilled * 650 + semiSkilled * 850 + skilled * 1200 + customTotalWage;
   const overallPct = (progressData?.overall_progress_percent || 0).toFixed(1);
 
   // Handlers
@@ -146,19 +260,42 @@ export default function SingleTaskWorkspace({
     setSupText('');
   };
 
-  const handleMatConsSubmit = (e) => {
+  const handleMatConsSubmit = async (e) => {
     e.preventDefault();
     const qty = parseFloat(consQty);
-    if (!qty || qty <= 0) return;
-    onSubmitRoleMaterialConsumption(consMatId || materials[0]?.material_id, qty, consRef);
-    setConsQty('');
+    if (isNaN(qty) || qty <= 0) {
+      triggerNegativeAlert('Quantity consumed must be a valid positive number greater than 0.', 'Negative Value Blocked');
+      return;
+    }
+    const targetMatId = consMatId || materials[0]?.material_id;
+    const selectedMat = materials.find((m) => m.material_id === targetMatId);
+    const availableStock = Number(selectedMat?.current_stock ?? 0);
+    if (selectedMat && qty > availableStock) {
+      triggerNegativeAlert(
+        `Invalid Operation: Cannot deduct ${qty} ${selectedMat.unit_of_measure} from "${selectedMat.name}". Only ${availableStock} ${selectedMat.unit_of_measure} is currently available — stock cannot become negative.`,
+        'Invalid Operation — Insufficient Stock'
+      );
+      return;
+    }
+    try {
+      await onSubmitRoleMaterialConsumption(targetMatId, qty, consDate, consRef);
+      setConsQty('');
+    } catch (err) {
+      triggerNegativeAlert(
+        err?.message || 'Invalid operation: Deducting this quantity would push inventory stock below 0.',
+        'Invalid Operation — Insufficient Stock'
+      );
+    }
   };
 
   const handleRestockSubmitForm = (e) => {
     e.preventDefault();
     const qty = parseFloat(restockQty);
-    if (!qty || qty <= 0) return;
-    onSubmitRestock(restockMatId || materials[0]?.material_id, qty, challanNo);
+    if (isNaN(qty) || qty <= 0) {
+      triggerNegativeAlert('Restock quantity received must be a valid positive number greater than 0.');
+      return;
+    }
+    onSubmitRestock(restockMatId || materials[0]?.material_id, qty, challanNo, supplierName);
     setRestockQty('');
   };
 
@@ -170,230 +307,692 @@ export default function SingleTaskWorkspace({
     showToast('Stop-Work alert dispatched directly to Site Supervisor!', 'warning');
   };
 
+  const handleAddCustomTrade = async (e) => {
+    e.preventDefault();
+    if (!newTradeName.trim()) return;
+    const rate = parseFloat(newTradeWage);
+    if (isNaN(rate) || rate < 0) {
+      triggerNegativeAlert('Daily wage rate must be a valid non-negative number.');
+      return;
+    }
+    try {
+      const created = await api.createCustomLaborCategory(currentProjectId, {
+        project_id: currentProjectId,
+        gang_leader_id: currentDef.user_id || 'GL-001',
+        trade_name: newTradeName.trim(),
+        daily_wage_rate: rate,
+      });
+      setCustomLaborList((prev) => [...prev, created]);
+      const key = created.category_id || created.trade_name;
+      setCustomCounts((prev) => ({ ...prev, [key]: 1 }));
+      setNewTradeName('');
+      setNewTradeWage('');
+      setShowAddTradeForm(false);
+      showToast?.(`Custom trade "${created.trade_name}" added successfully!`, 'success');
+    } catch (err) {
+      showToast?.(`Failed to add custom trade: ${err.message}`, 'error');
+    }
+  };
+
+  const handleCustomCountChange = (key, delta) => {
+    setCustomCounts((prev) => ({
+      ...prev,
+      [key]: Math.max(0, (prev[key] || 0) + delta),
+    }));
+  };
+
   const handleMusterSubmitForm = (e) => {
     e.preventDefault();
-    onSubmitGangMuster(gangName, unskilled, semiSkilled, skilled);
+    if (unskilled < 0 || semiSkilled < 0 || skilled < 0) {
+      triggerNegativeAlert('Worker headcount cannot be negative.');
+      return;
+    }
+    const customWorkers = customLaborList
+      .filter((cat) => (customCounts[cat.category_id || cat.trade_name] || 0) > 0)
+      .map((cat) => ({
+        category_id: cat.category_id,
+        trade_name: cat.trade_name,
+        count: customCounts[cat.category_id || cat.trade_name] || 0,
+        daily_wage_rate: cat.daily_wage_rate,
+      }));
+    onSubmitGangMuster(gangName, unskilled, semiSkilled, skilled, customWorkers);
   };
 
-  const handleAddDeptBudget = (e) => {
+  const handlePeSubmitReview = (requestId) => {
+    const pr = purchaseRequests.find((p) => p.request_id === requestId);
+    const rawAdj = peAdjustedQuantities[requestId];
+    const adjQty = parseFloat(rawAdj !== undefined && rawAdj !== '' ? rawAdj : pr?.requested_quantity);
+    if (isNaN(adjQty) || adjQty <= 0) {
+      triggerNegativeAlert('Adjusted quantity must be a positive number greater than zero.');
+      return;
+    }
+    const notes = peNotesMap[requestId] || 'Approved and aligned with WBS schedule demand.';
+    if (onPeReviewPR) {
+      onPeReviewPR(requestId, adjQty, notes);
+    }
+  };
+
+  const handleAddDeptBudget = async (e) => {
     e.preventDefault();
     const amt = parseFloat(newBudgetAmt);
-    if (!amt || amt <= 0) return;
-    setDeptBudgets((prev) =>
-      prev.map((b) => (b.dept === selectedDept ? { ...b, allocated: b.allocated + amt } : b))
-    );
-    showToast(`Allocated ₹${amt} Cr additional envelope to ${selectedDept}`, 'success');
-    setNewBudgetAmt('');
+    if (isNaN(amt) || amt <= 0) {
+      triggerNegativeAlert('Allocation amount must be a positive number greater than 0.');
+      return;
+    }
+    try {
+      await api.allocateDepartmentBudget(currentProjectId, {
+        project_id: currentProjectId,
+        department: selectedDept,
+        amount: amt,
+      });
+      showToast?.(`Allocated ₹${amt.toLocaleString('en-IN')} to ${selectedDept} department envelope!`, 'success');
+      setNewBudgetAmt('');
+      fetchLiveBudgets();
+      refreshAllData?.();
+    } catch (err) {
+      showToast?.(`Allocation failed: ${err.message}`, 'error');
+    }
   };
 
-  const handleAddDrawing = (e) => {
+  const handleAddDrawing = async (e) => {
     e.preventDefault();
     if (!newDwgCode.trim() || !newDwgTitle.trim()) return;
-    const newDoc = {
-      id: `DWG-00${drawings.length + 1}`,
-      code: newDwgCode.trim(),
-      title: newDwgTitle.trim(),
-      rev: newDwgRev,
-      discipline: 'Structural',
-      spatial: 'Site-Wide',
-      status: 'ISSUED_FOR_CONSTRUCTION',
-      date: new Date().toISOString().split('T')[0],
-    };
-    setDrawings([newDoc, ...drawings]);
-    setNewDwgCode('');
-    setNewDwgTitle('');
-    showToast(`Drawing ${newDoc.code} (${newDoc.rev}) uploaded & linked!`, 'success');
+    try {
+      const created = await api.createDrawing(currentProjectId, {
+        code: newDwgCode.trim(),
+        title: newDwgTitle.trim(),
+        revision: newDwgRev,
+        discipline: 'Structural',
+        spatial_tag: 'Site-Wide',
+      });
+      setDrawings((prev) => [created, ...prev]);
+      setNewDwgCode('');
+      setNewDwgTitle('');
+      showToast?.(`Drawing ${created.code} (${created.revision}) saved to DB & linked!`, 'success');
+    } catch (err) {
+      showToast?.(`Drawing upload failed: ${err.message}`, 'error');
+    }
   };
 
-  const handleAnswerRfi = (rfiId) => {
-    if (!rfiReply.trim()) return;
-    setRfis((prev) =>
-      prev.map((r) =>
-        r.id === rfiId ? { ...r, status: 'ANSWERED', response: rfiReply.trim() } : r
-      )
-    );
-    setRfiReply('');
-    showToast(`RFI ${rfiId} response recorded and dispatched to site!`, 'success');
+  const handleInspectDrawing = async (drawingId, inspectionStatus, notes) => {
+    try {
+      const updated = await api.inspectDrawing(drawingId, {
+        inspection_status: inspectionStatus,
+        inspection_notes: notes,
+      });
+      setDrawings((prev) => prev.map((d) => (d.drawing_id === drawingId ? updated : d)));
+      showToast?.(
+        inspectionStatus === 'CERTIFIED_COMPLIANT'
+          ? `${updated.code} certified structurally compliant in DB!`
+          : `Alignment tolerance issue flagged on ${updated.code}.`,
+        inspectionStatus === 'CERTIFIED_COMPLIANT' ? 'success' : 'warning'
+      );
+    } catch (err) {
+      showToast?.(`Inspection update failed: ${err.message}`, 'error');
+    }
+  };
+
+  const handleAnswerRfi = async (rfiId) => {
+    const replyText = (rfiReplies[rfiId] || '').trim();
+    if (!replyText) return;
+    try {
+      const updated = await api.respondRfi(rfiId, replyText);
+      setRfis((prev) => prev.map((r) => (r.rfi_id === rfiId ? updated : r)));
+      setRfiReplies((prev) => ({ ...prev, [rfiId]: '' }));
+      showToast?.(`RFI ${rfiId} response persisted and dispatched to site!`, 'success');
+    } catch (err) {
+      showToast?.(`RFI response failed: ${err.message}`, 'error');
+    }
+  };
+
+  const addDaysIso = (isoDate, days) => {
+    if (!isoDate) return '—';
+    const d = new Date(`${isoDate}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return isoDate;
+    d.setUTCDate(d.getUTCDate() + (days || 0));
+    return d.toISOString().split('T')[0];
   };
 
   // Helper for sample prompt click
   const loadPrompt = (type) => {
-    if (type === 1) setSupText('Aaj Pier 14 ka concrete pour complete ho gaya, around 85 cubic meters done. Quality check passed.');
+    if (type === 0) setSupText('ACT-001: P1 Bored Piling Rig Drilling completed');
+    else if (type === 1) setSupText('Aaj Pier 14 ka concrete pour complete ho gaya, around 85 cubic meters done. Quality check passed.');
     else if (type === 2) setSupText('Pier 15 shuttering delayed due to scaffolding clamp loose and heavy rain. Work stopped.');
     else if (type === 3) setSupText('Used 450 bags cement for Pier 14 pour today.');
   };
 
   return (
     <div className="single-task-workspace">
-      {/* =================================================================== */}
-      {/* 1. MINISTER / GOVT CLIENT (EXECUTIVE_AUDITOR)                       */}
-      {/* =================================================================== */}
+      {/* CBAC Boundary Enforcement Guard */}
+      {!isViewPermitted ? (
+        <div
+          className="card"
+          style={{
+            maxWidth: 640,
+            margin: '2rem auto',
+            textAlign: 'center',
+            padding: '2.5rem 1.5rem',
+            border: '1.5px solid #ef4444',
+            background: '#ffffff',
+            boxShadow: '0 10px 25px -5px rgba(239, 68, 68, 0.1)',
+          }}
+        >
+          <div
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: '50%',
+              background: '#fee2e2',
+              color: '#dc2626',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 1rem',
+            }}
+          >
+            <ShieldAlert style={{ width: 32, height: 32 }} />
+          </div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.5rem' }}>
+            Access Restricted: CBAC Matrix Guard
+          </div>
+          <p style={{ fontSize: '0.875rem', color: '#64748b', lineHeight: 1.5, margin: '0 auto 1.5rem', maxWidth: 460 }}>
+            The active persona <strong>{currentDef.displayRole || currentDef.name}</strong> does not possess capability authorization to view <code>{currentView}</code> under the SIH26122 security matrix.
+          </p>
+          <button
+            type="button"
+            onClick={() => onSelectView && onSelectView(permittedViews[0] || 'daily-muster')}
+            className="btn btn-primary"
+            style={{ margin: '0 auto' }}
+          >
+            Return to Authorized Workspace ({permittedItems[0]?.label || 'My Workspace'})
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* =================================================================== */}
+          {/* 1. MINISTER / GOVT CLIENT (EXECUTIVE_AUDITOR)                       */}
+          {/* =================================================================== */}
 
-      {/* View: Macro Progress Overview */}
-      {currentView === 'macro-progress' && (
+          {/* View: Macro Progress Overview */}
+          {currentView === 'macro-progress' && (() => {
+            const sectionBars = progressData?.section_breakdown || [];
+            const deptBars = progressData?.departmental_breakdown || [];
+            const targetFinish = progressData?.project?.target_finish_date || '2027-12-31';
+            const totalClaims = progressData?.hindrance_summary?.total_claims ?? hindrances.length;
+            const totalDelayDays = progressData?.hindrance_summary?.total_delay_days
+              ?? hindrances.reduce((sum, h) => sum + Number(h.estimated_delay_days || 0), 0);
+            const projectedFinish = addDaysIso(targetFinish, totalDelayDays);
+            const completedTasks = progressData?.completed_activities ?? 0;
+            const totalTasks = progressData?.total_activities ?? 100;
+            const sectionColors = ['#057a55', '#1c64f2', '#d97706', '#7c3aed', '#0d9488', '#e11d48'];
+
+            return (
+              <div className="card">
+                <div className="card-header">
+                  <div>
+                    <div className="card-title">
+                      <TrendingUp style={{ width: 18, height: 18, color: '#057a55' }} />
+                      Macro Physical Progress Overview (L1/L2 Rollup)
+                    </div>
+                    <div className="card-subtitle">
+                      Projected vs. actual physical progress aggregated strictly from verified ground DPRs ({completedTasks}/{totalTasks} Tasks Completed).
+                    </div>
+                  </div>
+                  <span className="badge badge--green" style={{ fontSize: '0.875rem', fontWeight: 800 }}>
+                    Master: {overallPct}% Complete
+                  </span>
+                </div>
+                <div className="card-body">
+                  {/* Live L1 + L2 WBS progress bars */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem', marginBottom: '1.5rem' }}>
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.375rem', fontWeight: 700, fontSize: '0.875rem' }}>
+                        <span>Overall Viaduct &amp; Bridge Structure ({totalTasks} Weighted Tasks = 100.0%)</span>
+                        <span style={{ color: '#057a55' }}>{overallPct}%</span>
+                      </div>
+                      <div className="progress-bar-track" style={{ height: 10 }}>
+                        <div className="progress-bar-fill" style={{ width: `${Math.min(100, Number(overallPct))}%`, height: 10 }}></div>
+                      </div>
+                    </div>
+
+                    {sectionBars.length === 0 ? (
+                      <div style={{ fontSize: '0.8125rem', color: '#64748b', padding: '0.75rem', background: '#f8fafc', borderRadius: 6 }}>
+                        Waiting for live WBS section rollup from backend...
+                      </div>
+                    ) : (
+                      sectionBars.map((sec, idx) => {
+                        const pct = Number(sec.progress_percent ?? 0).toFixed(1);
+                        const barColor = sectionColors[idx % sectionColors.length];
+                        return (
+                          <div key={sec.wbs_code || sec.section_title}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.375rem', fontWeight: 700, fontSize: '0.875rem' }}>
+                              <span>{sec.section_title} ({sec.completed_count ?? 0}/{sec.activity_count ?? 0} Tasks)</span>
+                              <span style={{ color: barColor }}>{pct}%</span>
+                            </div>
+                            <div className="progress-bar-track" style={{ height: 8 }}>
+                              <div className="progress-bar-fill" style={{ width: `${Math.min(100, Number(pct))}%`, height: 8, background: barColor }}></div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* 4-Department Live Breakdown */}
+                  {deptBars.length > 0 && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                      {deptBars.map((d) => (
+                        <div key={d.department} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '0.75rem' }}>
+                          <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>
+                            {d.department} Dept ({Number(d.total_weight ?? 0).toFixed(0)}% Weight)
+                          </div>
+                          <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a', margin: '0.2rem 0' }}>
+                            {Number(d.progress_percent ?? 0).toFixed(1)}%
+                          </div>
+                          <div style={{ fontSize: '0.6875rem', color: '#64748b' }}>
+                            {d.completed_count ?? 0}/{d.activity_count ?? 0} Done
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Strategic KPI Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+                    <div className="stat-card">
+                      <div className="stat-card__label">Contract Target Finish</div>
+                      <div className="stat-card__val">{targetFinish}</div>
+                      <div style={{ fontSize: '0.6875rem', color: '#057a55', fontWeight: 600 }}>Baseline Frozen in DB</div>
+                    </div>
+                    <div className="stat-card">
+                      <div className="stat-card__label">Projected Finish Date</div>
+                      <div className="stat-card__val" style={{ color: totalDelayDays > 0 ? '#d97706' : '#057a55' }}>
+                        {projectedFinish}
+                      </div>
+                      <div style={{ fontSize: '0.6875rem', color: totalDelayDays > 0 ? '#d97706' : '#057a55', fontWeight: 600 }}>
+                        {totalDelayDays > 0 ? `Variance: +${totalDelayDays} Days Delay` : 'On Baseline Schedule (0d Delay)'}
+                      </div>
+                    </div>
+                    <div className="stat-card">
+                      <div className="stat-card__label">Contractual Delay Claims (EoT)</div>
+                      <div className="stat-card__val">{totalClaims} {totalClaims === 1 ? 'Claim' : 'Claims'}</div>
+                      <div style={{ fontSize: '0.6875rem', color: '#64748b' }}>
+                        {totalDelayDays} Statutory Days Logged
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+      {/* View: Progress by Graph (Role-Based Scoped) */}
+      {currentView === 'progress-graphs' && (
         <div className="card">
           <div className="card-header">
             <div>
               <div className="card-title">
-                <TrendingUp style={{ width: 18, height: 18, color: '#057a55' }} />
-                Macro Physical Progress Overview (L1/L2 Rollup)
+                <BarChart3 style={{ width: 18, height: 18, color: '#1c64f2' }} />
+                {currentRole === 'EXECUTIVE_AUDITOR' || currentRole === 'EXECUTIVE_CLIENT'
+                  ? 'Macro Physical Progress Graph (Bridge Overview)'
+                  : 'Bridge Progress by Graph & Department Rollups'}
               </div>
               <div className="card-subtitle">
-                Projected vs. actual physical progress aggregated strictly from verified ground DPRs.
+                {currentRole === 'EXECUTIVE_AUDITOR' || currentRole === 'EXECUTIVE_CLIENT'
+                  ? 'High-level executive visual trajectory aggregated strictly from certified ground DPRs.'
+                  : 'Interactive visual progress charts across 100 weighted bridge activities with departmental rollups.'}
               </div>
             </div>
             <span className="badge badge--green" style={{ fontSize: '0.875rem', fontWeight: 800 }}>
-              Master: {overallPct}% Complete
+              Overall: {overallPct}%
             </span>
           </div>
           <div className="card-body">
-            {/* Multi-part progress bars */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginBottom: '1.5rem' }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.375rem', fontWeight: 700, fontSize: '0.875rem' }}>
-                  <span>Overall Viaduct &amp; Bridge Structure</span>
-                  <span style={{ color: '#057a55' }}>{overallPct}%</span>
+            {/* 1. Macro Overall Progress Meter */}
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '1.25rem', marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a' }}>
+                  Overall Bridge Physical Completion (Weighted WBS)
                 </div>
-                <div className="progress-bar-track" style={{ height: 10 }}>
-                  <div className="progress-bar-fill" style={{ width: `${overallPct}%`, height: 10 }}></div>
-                </div>
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.375rem', fontWeight: 700, fontSize: '0.875rem' }}>
-                  <span>Foundation (Piling &amp; Well Sinking — P1 to P20)</span>
-                  <span style={{ color: '#057a55' }}>100.0%</span>
-                </div>
-                <div className="progress-bar-track" style={{ height: 8 }}>
-                  <div className="progress-bar-fill" style={{ width: '100%', height: 8, background: '#057a55' }}></div>
+                <div style={{ fontWeight: 900, fontSize: '1.25rem', color: '#057a55' }}>
+                  {overallPct}%
                 </div>
               </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.375rem', fontWeight: 700, fontSize: '0.875rem' }}>
-                  <span>Substructure (Piers, Columns &amp; Pier Caps — P1 to P20)</span>
-                  <span style={{ color: '#1c64f2' }}>78.5%</span>
-                </div>
-                <div className="progress-bar-track" style={{ height: 8 }}>
-                  <div className="progress-bar-fill" style={{ width: '78.5%', height: 8, background: '#1c64f2' }}></div>
-                </div>
+              <div style={{ width: '100%', height: 20, background: '#e2e8f0', borderRadius: 10, overflow: 'hidden', marginBottom: '0.75rem' }}>
+                <div
+                  style={{
+                    width: `${Math.min(100, parseFloat(overallPct) || 0)}%`,
+                    height: '100%',
+                    background: 'linear-gradient(90deg, #1c64f2 0%, #057a55 100%)',
+                    borderRadius: 10,
+                    transition: 'width 0.4s ease',
+                  }}
+                />
               </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.375rem', fontWeight: 700, fontSize: '0.875rem' }}>
-                  <span>Superstructure (Precast Girder Launching &amp; Deck Slab)</span>
-                  <span style={{ color: '#d97706' }}>42.0%</span>
-                </div>
-                <div className="progress-bar-track" style={{ height: 8 }}>
-                  <div className="progress-bar-fill" style={{ width: '42%', height: 8, background: '#d97706' }}></div>
-                </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#64748b', fontWeight: 600 }}>
+                <span>0% Ground Zero</span>
+                <span>4 Departments · 100 Weighted Tasks = 100.0%</span>
+                <span>100% Fully Commissioned</span>
               </div>
             </div>
 
-            {/* Strategic KPI Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-              <div className="stat-card">
-                <div className="stat-card__label">Contract Target Finish</div>
-                <div className="stat-card__val">31-Mar-2027</div>
-                <div style={{ fontSize: '0.6875rem', color: '#057a55', fontWeight: 600 }}>Original Baseline Frozen</div>
+            {/* If Minister / Govt Client: Show Section Breakdowns Only (Macro View) */}
+            {canonicalRole === 'EXECUTIVE_AUDITOR' ? (
+              <div>
+                <div className="section-heading" style={{ marginBottom: '0.75rem' }}>
+                  Bridge Milestone Progress Trajectories (Live L2 WBS Rollup)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
+                  {(progressData?.section_breakdown && progressData.section_breakdown.length > 0
+                    ? progressData.section_breakdown
+                    : [
+                        { section_title: 'L2 WBS Foundation / Piers', progress_percent: 0.0, activity_count: 25, completed_count: 0 },
+                        { section_title: 'L2 WBS Substructure', progress_percent: 0.0, activity_count: 25, completed_count: 0 },
+                        { section_title: 'L2 WBS Superstructure', progress_percent: 0.0, activity_count: 15, completed_count: 0 },
+                      ]
+                  ).map((sec, idx) => (
+                    <div key={sec.wbs_code || idx} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                        <div style={{ fontWeight: 700, fontSize: '0.875rem', color: '#0f172a' }}>
+                          {sec.section_title}
+                        </div>
+                        <span className="badge badge--blue">{Number(sec.progress_percent ?? 0).toFixed(1)}%</span>
+                      </div>
+                      <div style={{ width: '100%', height: 10, background: '#e2e8f0', borderRadius: 5, overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${Math.min(100, sec.progress_percent ?? 0)}%`,
+                            height: '100%',
+                            background: '#057a55',
+                            borderRadius: 5,
+                          }}
+                        />
+                      </div>
+                      <div style={{ fontSize: '0.6875rem', color: '#64748b', marginTop: '0.5rem' }}>
+                        Scope: {sec.completed_count ?? 0}/{sec.activity_count ?? 0} Completed · Verified Ground Execution
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="stat-card">
-                <div className="stat-card__label">Projected Finish Date</div>
-                <div className="stat-card__val" style={{ color: '#d97706' }}>14-Apr-2027</div>
-                <div style={{ fontSize: '0.6875rem', color: '#d97706', fontWeight: 600 }}>Variance: +14 Days Delay</div>
+            ) : (
+              /* If Project Admin or Planning Engineer: Show Full Departmental Breakdown & 100-Task Distribution */
+              <div>
+                {/* 2. Departmental Progress Breakdown (Civil 65%, Electrical 15%, Structural 12%, HSE 8%) */}
+                <div className="section-heading" style={{ marginBottom: '0.75rem' }}>
+                  Departmental Progress Rollup (100.0% Weighted Bridge Scope)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.875rem', marginBottom: '1.5rem' }}>
+                  {(progressData?.departmental_breakdown && progressData.departmental_breakdown.length > 0
+                    ? progressData.departmental_breakdown
+                    : [
+                        { department: 'Civil', total_weight: 65.0, progress_percent: 0.0, activity_count: 65, completed_count: 0, in_progress_count: 0 },
+                        { department: 'Electrical', total_weight: 15.0, progress_percent: 0.0, activity_count: 15, completed_count: 0, in_progress_count: 0 },
+                        { department: 'Structural', total_weight: 12.0, progress_percent: 0.0, activity_count: 12, completed_count: 0, in_progress_count: 0 },
+                        { department: 'HSE', total_weight: 8.0, progress_percent: 0.0, activity_count: 8, completed_count: 0, in_progress_count: 0 },
+                      ]
+                  ).map((dept, i) => {
+                    const colors = [
+                      { bg: '#eff6ff', bar: '#2563eb', border: '#bfdbfe', text: '#1d4ed8' },
+                      { bg: '#fefce8', bar: '#ca8a04', border: '#fef08a', text: '#a16207' },
+                      { bg: '#f0fdf4', bar: '#16a34a', border: '#bbf7d0', text: '#15803d' },
+                      { bg: '#fdf2f8', bar: '#db2777', border: '#fbcfe8', text: '#be185d' },
+                    ];
+                    const color = colors[i % colors.length];
+                    return (
+                      <div
+                        key={dept.department}
+                        style={{
+                          background: color.bg,
+                          border: `1px solid ${color.border}`,
+                          borderRadius: 8,
+                          padding: '1rem',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.375rem' }}>
+                          <span style={{ fontWeight: 800, fontSize: '0.875rem', color: color.text }}>
+                            {dept.department}
+                          </span>
+                          <span className="badge badge--grey" style={{ fontSize: '0.6875rem' }}>
+                            Weight: {dept.total_weight}%
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a', marginBottom: '0.375rem' }}>
+                          {Number(dept.progress_percent ?? 0).toFixed(1)}%
+                        </div>
+                        <div style={{ width: '100%', height: 8, background: '#e2e8f0', borderRadius: 4, overflow: 'hidden', marginBottom: '0.5rem' }}>
+                          <div
+                            style={{
+                              width: `${Math.min(100, dept.progress_percent ?? 0)}%`,
+                              height: '100%',
+                              background: color.bar,
+                              borderRadius: 4,
+                              transition: 'width 0.35s ease',
+                            }}
+                          />
+                        </div>
+                        <div style={{ fontSize: '0.6875rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
+                          <span>{dept.activity_count} Tasks</span>
+                          <span>{dept.completed_count ?? 0} Done · {dept.in_progress_count ?? 0} Active</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* 3. 100-Task Status Distribution Breakdown */}
+                <div className="section-heading" style={{ marginBottom: '0.75rem' }}>
+                  100-Task Status Distribution Graph
+                </div>
+                {(() => {
+                  const completed = progressData?.completed_activities
+                    ?? activities?.filter((a) => a.status === 'COMPLETED').length
+                    ?? 0;
+                  const inProgress = progressData?.in_progress_activities
+                    ?? activities?.filter((a) => a.status === 'IN_PROGRESS').length
+                    ?? 0;
+                  const total = progressData?.total_activities || activities?.length || 100;
+                  const pending = Math.max(0, total - completed - inProgress);
+                  const completedPct = total > 0 ? Math.round((completed / total) * 100) : 0;
+                  const inProgressPct = total > 0 ? Math.round((inProgress / total) * 100) : 0;
+                  const pendingPct = Math.max(0, 100 - completedPct - inProgressPct);
+
+                  return (
+                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem' }}>
+                      <div style={{ display: 'flex', width: '100%', height: 24, borderRadius: 6, overflow: 'hidden', marginBottom: '0.75rem' }}>
+                        <div
+                          style={{
+                            width: `${completedPct}%`,
+                            background: '#057a55',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: 'white',
+                            fontSize: '0.6875rem',
+                            fontWeight: 700,
+                          }}
+                          title={`Completed: ${completed} tasks (${completedPct}%)`}
+                        >
+                          {completedPct > 5 ? `${completedPct}%` : ''}
+                        </div>
+                        <div
+                          style={{
+                            width: `${inProgressPct}%`,
+                            background: '#1c64f2',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: 'white',
+                            fontSize: '0.6875rem',
+                            fontWeight: 700,
+                          }}
+                          title={`In Progress: ${inProgress} tasks (${inProgressPct}%)`}
+                        >
+                          {inProgressPct > 5 ? `${inProgressPct}%` : ''}
+                        </div>
+                        <div
+                          style={{
+                            width: `${pendingPct}%`,
+                            background: '#94a3b8',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: 'white',
+                            fontSize: '0.6875rem',
+                            fontWeight: 700,
+                          }}
+                          title={`Pending / Not Started: ${pending} tasks (${pendingPct}%)`}
+                        >
+                          {pendingPct > 5 ? `${pendingPct}%` : ''}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.75rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span style={{ width: 12, height: 12, background: '#057a55', borderRadius: 2 }} />
+                          <span style={{ fontSize: '0.75rem', color: '#0f172a', fontWeight: 600 }}>
+                            Completed: <strong>{completed} Tasks</strong>
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span style={{ width: 12, height: 12, background: '#1c64f2', borderRadius: 2 }} />
+                          <span style={{ fontSize: '0.75rem', color: '#0f172a', fontWeight: 600 }}>
+                            In Progress: <strong>{inProgress} Tasks</strong>
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span style={{ width: 12, height: 12, background: '#94a3b8', borderRadius: 2 }} />
+                          <span style={{ fontSize: '0.75rem', color: '#0f172a', fontWeight: 600 }}>
+                            Pending / Not Started: <strong>{pending} Tasks</strong>
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span style={{ width: 12, height: 12, background: '#0f172a', borderRadius: 2 }} />
+                          <span style={{ fontSize: '0.75rem', color: '#0f172a', fontWeight: 600 }}>
+                            Total WBS Scope: <strong>{total} Tasks</strong>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
-              <div className="stat-card">
-                <div className="stat-card__label">Contractual Delay Claims (EoT)</div>
-                <div className="stat-card__val">2 Claims</div>
-                <div style={{ fontSize: '0.6875rem', color: '#64748b' }}>6 Statutory Days Logged</div>
-              </div>
-            </div>
+            )}
           </div>
         </div>
       )}
 
       {/* View: Budget Summary */}
-      {currentView === 'budget-summary' && (
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <div className="card-title">
-                <DollarSign style={{ width: 18, height: 18, color: '#057a55' }} />
-                Budget Summary &amp; Burn Rate Analysis
+      {currentView === 'budget-summary' && (() => {
+        const contractCeiling = Number(progressData?.project?.total_budget || 0);
+        const totalAllocated = liveBudgets.reduce((sum, b) => sum + Number(b.allocated_amount || 0), 0);
+        const totalSpent = liveBudgets.reduce((sum, b) => sum + Number(b.spent_amount || 0), 0);
+        const burnRatePct = totalAllocated > 0 ? ((totalSpent / totalAllocated) * 100).toFixed(2) : '0.00';
+        const hasDepleted = liveBudgets.some((b) => Number(b.remaining_amount || 0) <= 0);
+        const fmtCr = (v) => `₹${(Number(v || 0) / 1e7).toFixed(2)} Cr`;
+        const fmtInr = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`;
+
+        return (
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <div className="card-title">
+                  <DollarSign style={{ width: 18, height: 18, color: '#057a55' }} />
+                  Budget Summary &amp; Burn Rate Analysis
+                </div>
+                <div className="card-subtitle">
+                  Live database department envelopes vs. approved wage &amp; Purchase Order spend.
+                </div>
               </div>
-              <div className="card-subtitle">
-                Allocated budget envelopes vs. certified contractor spend to date.
-              </div>
+              <span className={`badge ${hasDepleted ? 'badge--red' : 'badge--green'}`}>
+                Financial Health: {hasDepleted ? 'ENVELOPE_EXHAUSTED' : 'ON_TRACK'}
+              </span>
             </div>
-            <span className="badge badge--green">Financial Health: ON_TRACK</span>
-          </div>
-          <div className="card-body">
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '1.25rem' }}>
-                <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
-                  Total Project Budget Envelope
+            <div className="card-body">
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '1.25rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>
+                    Active Departmental Budget Envelopes
+                  </div>
+                  <div style={{ fontSize: '2rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
+                    {fmtCr(totalAllocated)}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#057a55' }}>
+                    Exact: {fmtInr(totalAllocated)}{contractCeiling > 0 ? ` · Contract Ceiling: ${fmtCr(contractCeiling)}` : ''}
+                  </div>
                 </div>
-                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#0f172a', margin: '0.25rem 0' }}>
-                  ₹120.00 Cr
+
+                <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '1.25rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: '#065f46', fontWeight: 600, textTransform: 'uppercase' }}>
+                    Total Approved Spend to Date
+                  </div>
+                  <div style={{ fontSize: '2rem', fontWeight: 900, color: '#047857', margin: '0.25rem 0' }}>
+                    {fmtInr(totalSpent)}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#065f46', fontWeight: 700 }}>
+                    Burn Rate: {burnRatePct}% (Physical Progress: {overallPct}%)
+                  </div>
                 </div>
-                <div style={{ fontSize: '0.75rem', color: '#057a55' }}>Sanctioned by Ministry / NHAI</div>
               </div>
 
-              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '1.25rem' }}>
-                <div style={{ fontSize: '0.75rem', color: '#065f46', fontWeight: 600, textTransform: 'uppercase' }}>
-                  Total Certified Spend to Date
-                </div>
-                <div style={{ fontSize: '2rem', fontWeight: 900, color: '#047857', margin: '0.25rem 0' }}>
-                  ₹74.80 Cr
-                </div>
-                <div style={{ fontSize: '0.75rem', color: '#065f46', fontWeight: 700 }}>
-                  Burn Rate: 62.3% (Physical Progress: {overallPct}%)
-                </div>
-              </div>
-            </div>
-
-            <div className="section-heading">Department Envelope Allocation Breakdown</div>
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Department</th>
-                    <th>Sanctioned Envelope (₹ Cr)</th>
-                    <th>Committed Spend (₹ Cr)</th>
-                    <th>Remaining Buffer (₹ Cr)</th>
-                    <th>Utilization</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {deptBudgets.map((b, i) => {
-                    const util = ((b.spent / b.allocated) * 100).toFixed(1);
-                    return (
-                      <tr key={i}>
-                        <td className="td-primary">{b.dept}</td>
-                        <td>₹{b.allocated.toFixed(2)} Cr</td>
-                        <td className="td-amount">₹{b.spent.toFixed(2)} Cr</td>
-                        <td>₹{(b.allocated - b.spent).toFixed(2)} Cr</td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <div style={{ width: 60, height: 6, background: '#e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
-                              <div style={{ width: `${util}%`, height: '100%', background: '#057a55', borderRadius: 3 }}></div>
-                            </div>
-                            <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>{util}%</span>
-                          </div>
-                        </td>
-                        <td>
-                          <span className="badge badge--green">{b.status}</span>
+              <div className="section-heading">Department Envelope Allocation Breakdown</div>
+              <div className="table-scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Department</th>
+                      <th>Sanctioned Envelope</th>
+                      <th>Committed Spend</th>
+                      <th>Remaining Buffer</th>
+                      <th>Utilization</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {liveBudgets.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>
+                          No department budget rows found in database.
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ) : (
+                      liveBudgets.map((b) => {
+                        const allocated = Number(b.allocated_amount || 0);
+                        const spent = Number(b.spent_amount || 0);
+                        const remaining = Number(b.remaining_amount ?? (allocated - spent));
+                        const util = allocated > 0 ? Math.min(100, (spent / allocated) * 100) : 0;
+                        const statusLabel = remaining <= 0 ? 'DEPLETED' : remaining < 500000 ? 'LOW_BUFFER' : 'ON_TRACK';
+                        const badgeClass = remaining <= 0 ? 'badge--red' : remaining < 500000 ? 'badge--amber' : 'badge--green';
+                        return (
+                          <tr key={b.department}>
+                            <td className="td-primary">{b.department}</td>
+                            <td>{fmtInr(allocated)} <span style={{ fontSize: '0.7rem', color: '#64748b' }}>({fmtCr(allocated)})</span></td>
+                            <td className="td-amount">{fmtInr(spent)}</td>
+                            <td style={{ fontWeight: 700, color: remaining <= 0 ? '#dc2626' : '#0f172a' }}>
+                              {fmtInr(remaining)}
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                <div style={{ width: 60, height: 6, background: '#e2e8f0', borderRadius: 3, overflow: 'hidden' }}>
+                                  <div style={{ width: `${util.toFixed(1)}%`, height: '100%', background: remaining <= 0 ? '#dc2626' : '#057a55', borderRadius: 3 }}></div>
+                                </div>
+                                <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>{util.toFixed(2)}%</span>
+                              </div>
+                            </td>
+                            <td>
+                              <span className={`badge ${badgeClass}`}>{statusLabel}</span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* View: Delay & Risk Summary */}
       {currentView === 'delay-risk' && (
@@ -498,9 +1097,16 @@ export default function SingleTaskWorkspace({
               </div>
             </div>
 
-            <div className="section-heading">Critical Path Activities Status</div>
+            <div className="section-heading">Active, Completed &amp; Critical Path Activities Status</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              {activities.slice(0, 5).map((act) => {
+              {[...activities]
+                .sort((a, b) =>
+                  ((b.actual_progress_percentage || 0) - (a.actual_progress_percentage || 0)) ||
+                  (Number(Boolean(b.is_critical_path)) - Number(Boolean(a.is_critical_path))) ||
+                  String(a.code || '').localeCompare(String(b.code || ''))
+                )
+                .slice(0, 8)
+                .map((act) => {
                 const isCrit = act.is_critical_path;
                 return (
                   <div key={act.activity_id} className={`activity-row ${isCrit ? 'activity-row--critical' : ''}`}>
@@ -537,10 +1143,10 @@ export default function SingleTaskWorkspace({
             <div>
               <div className="card-title">
                 <PieChart style={{ width: 18, height: 18, color: '#1c64f2' }} />
-                Department Budget Envelope Allocation
+                Department Budget Envelope Allocation &amp; Exhaustion Controls
               </div>
               <div className="card-subtitle">
-                Allocate and manage financial envelopes for Civil, Piping, Electrical, and HSE departments.
+                Allocate and monitor financial envelopes for Labour, Civil, Electrical, and HSE departments. Payouts automatically deduct and guard against depletion.
               </div>
             </div>
           </div>
@@ -554,21 +1160,29 @@ export default function SingleTaskWorkspace({
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">Select Department</label>
                   <select value={selectedDept} onChange={(e) => setSelectedDept(e.target.value)} className="form-control">
-                    <option value="Civil & Substructure">Civil &amp; Substructure</option>
-                    <option value="Piping & Utilities">Piping &amp; Utilities</option>
-                    <option value="Electrical & Lighting">Electrical &amp; Lighting</option>
-                    <option value="HSE & Safety Gear">HSE &amp; Safety Gear</option>
+                    <option value="LABOUR">LABOUR — Labour Operations Envelope</option>
+                    <option value="CIVIL">CIVIL — Civil &amp; Substructure</option>
+                    <option value="ELECTRICAL">ELECTRICAL — Electrical &amp; Utilities</option>
+                    <option value="HSE">HSE — Health, Safety &amp; Environment</option>
                   </select>
                 </div>
                 <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Additional Amount (₹ Cr)</label>
+                  <label className="form-label">Additional Amount (₹)</label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="1000"
+                    min="0"
+                    onKeyDown={blockNegativeKey}
                     required
                     value={newBudgetAmt}
-                    onChange={(e) => setNewBudgetAmt(e.target.value)}
-                    placeholder="e.g. 5.0"
+                    onChange={(e) => {
+                      if (parseFloat(e.target.value) < 0) {
+                        triggerNegativeAlert('Budget allocation amount cannot be negative.');
+                        return;
+                      }
+                      setNewBudgetAmt(e.target.value);
+                    }}
+                    placeholder="e.g. 500000"
                     className="form-control"
                   />
                 </div>
@@ -585,23 +1199,47 @@ export default function SingleTaskWorkspace({
                   <tr>
                     <th>Department</th>
                     <th>Sanctioned Envelope</th>
-                    <th>Committed Spend</th>
+                    <th>Committed / Spent</th>
                     <th>Remaining Buffer</th>
-                    <th>Status</th>
+                    <th>Depletion Guard Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {deptBudgets.map((b, i) => (
-                    <tr key={i}>
-                      <td className="td-primary">{b.dept}</td>
-                      <td>₹{b.allocated.toFixed(2)} Cr</td>
-                      <td className="td-amount">₹{b.spent.toFixed(2)} Cr</td>
-                      <td>₹{(b.allocated - b.spent).toFixed(2)} Cr</td>
-                      <td>
-                        <span className="badge badge--green">{b.status}</span>
+                  {liveBudgets.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'center', color: '#64748b', padding: '1.25rem' }}>
+                        Loading live department budget envelopes from database...
                       </td>
                     </tr>
-                  ))}
+                  ) : liveBudgets.map((b) => {
+                    const isLabour = b.department === 'LABOUR';
+                    const isDepleted = (b.remaining_amount || 0) <= 0;
+                    const isLow = (b.remaining_amount || 0) < 500000;
+                    return (
+                      <tr key={b.department}>
+                        <td className="td-primary">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <span style={{ fontWeight: 800 }}>{b.department}</span>
+                            {isLabour && (
+                              <span className="badge badge--blue" style={{ fontSize: '0.6875rem' }}>
+                                Wage Auto-Deducted
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>₹{Number(b.allocated_amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="td-amount">₹{Number(b.spent_amount || 0).toLocaleString('en-IN')}</td>
+                        <td style={{ fontWeight: 800, color: isDepleted ? '#dc2626' : (isLow ? '#d97706' : '#057a55') }}>
+                          ₹{Number(b.remaining_amount || 0).toLocaleString('en-IN')}
+                        </td>
+                        <td>
+                          <span className={`badge ${isDepleted ? 'badge--red' : (isLow ? 'badge--amber' : 'badge--green')}`}>
+                            {isDepleted ? 'EXHAUSTED / ZERO-FLOOR LOCKED' : (isLow ? 'LOW BALANCE WARNING' : 'ADEQUATE BUFFER')}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -633,9 +1271,9 @@ export default function SingleTaskWorkspace({
                   <tr>
                     <th>PR Number</th>
                     <th>Material Required</th>
-                    <th>Quantity</th>
+                    <th>Approved / PE Quantity</th>
+                    <th>PE Schedule Notes</th>
                     <th>Estimated Cost</th>
-                    <th>Trigger Reason</th>
                     <th>Status</th>
                     <th>1-Click Action</th>
                   </tr>
@@ -650,14 +1288,28 @@ export default function SingleTaskWorkspace({
                   ) : (
                     purchaseRequests.map((pr) => {
                       const isPending = pr.status === 'PENDING_PM_APPROVAL';
+                      const hasPeAdjustment = pr.pe_adjusted_quantity !== null && pr.pe_adjusted_quantity !== undefined;
                       return (
                         <tr key={pr.request_id}>
                           <td className="td-mono">{pr.request_id}</td>
                           <td className="td-primary">{pr.material_name || pr.material_id}</td>
-                          <td style={{ fontWeight: 700 }}>{pr.requested_quantity} Bags / MT</td>
-                          <td className="td-amount">₹{(pr.estimated_cost || 450000).toLocaleString('en-IN')}</td>
                           <td>
-                            <span className="badge badge--amber">Stock ≤ Min Threshold</span>
+                            <div style={{ fontWeight: 800 }}>
+                              {hasPeAdjustment ? pr.pe_adjusted_quantity : pr.requested_quantity} MT / Bags
+                            </div>
+                            {hasPeAdjustment && (
+                              <span className="badge badge--blue" style={{ fontSize: '0.625rem', marginTop: 2 }}>
+                                PE Adjusted (Orig: {pr.requested_quantity})
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ fontSize: '0.8125rem', color: '#475569', maxWidth: 220 }}>
+                            {pr.pe_notes || (
+                              <span style={{ fontStyle: 'italic', color: '#94a3b8' }}>Low-stock trigger</span>
+                            )}
+                          </td>
+                          <td className="td-amount">
+                            ₹{(pr.estimated_cost || 450000).toLocaleString('en-IN')}
                           </td>
                           <td>
                             <span className={`badge ${isPending ? 'badge--amber' : 'badge--green'}`}>
@@ -675,7 +1327,9 @@ export default function SingleTaskWorkspace({
                                 </button>
                               </div>
                             ) : (
-                              <span style={{ fontSize: '0.75rem', color: '#057a55', fontWeight: 600 }}>PO Dispatched</span>
+                              <span style={{ fontSize: '0.75rem', color: '#057a55', fontWeight: 600 }}>
+                                {pr.status === 'REJECTED' ? 'Rejected' : 'PO Dispatched'}
+                              </span>
                             )}
                           </td>
                         </tr>
@@ -876,45 +1530,70 @@ export default function SingleTaskWorkspace({
       )}
 
       {/* View: AI Progress Review Inbox */}
-      {currentView === 'ai-review-inbox' && (
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <div className="card-title">
-                <Sparkles style={{ width: 18, height: 18, color: '#d97706' }} />
-                AI Progress Review &amp; Triage Inbox
+      {currentView === 'ai-review-inbox' && (() => {
+        const pendingStatuses = new Set(['SUGGESTED', 'PENDING_PLANNER', 'LOW_CONFIDENCE', 'PENDING']);
+        const pendingLogs = fieldLogs.filter((l) => pendingStatuses.has(l.verification_status));
+        const processedLogs = fieldLogs.filter((l) => !pendingStatuses.has(l.verification_status));
+
+        return (
+          <div className="card">
+            <div className="card-header">
+              <div>
+                <div className="card-title">
+                  <Sparkles style={{ width: 18, height: 18, color: '#d97706' }} />
+                  AI Progress Review &amp; Triage Inbox
+                </div>
+                <div className="card-subtitle">
+                  Ground execution DPRs matched to the 100-task bridge WBS. Partial quantities await planner confirmation; full task completions auto-update progress &amp; remain auditable below.
+                </div>
               </div>
-              <div className="card-subtitle">
-                Field reports ingested via speech/Hinglish. Review AI semantic match candidate and confirm progress update.
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <span className="badge badge--amber">
+                  Pending Verification: {pendingLogs.length}
+                </span>
+                <span className="badge badge--green">
+                  Applied / Audited: {processedLogs.length}
+                </span>
               </div>
             </div>
-            <span className="badge badge--amber">
-              Pending Verification: {fieldLogs.filter((l) => l.verification_status === 'PENDING').length}
-            </span>
-          </div>
-          <div className="card-body">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {fieldLogs.filter((l) => l.verification_status === 'PENDING').length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '3rem 1rem' }}>
-                  <Check style={{ width: 36, height: 36, color: '#057a55', margin: '0 auto 0.5rem' }} />
-                  <div style={{ fontWeight: 700, color: '#0f172a' }}>All Field Reports Verified</div>
-                  <div style={{ fontSize: '0.8125rem', color: '#64748b' }}>
-                    New supervisor submissions will appear here for 1-click schedule linking.
+            <div className="card-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {pendingLogs.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '1.75rem 1rem', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                    <Check style={{ width: 32, height: 32, color: '#057a55', margin: '0 auto 0.5rem' }} />
+                    <div style={{ fontWeight: 700, color: '#0f172a' }}>No Pending Field Reports in Triage Queue</div>
+                    <div style={{ fontSize: '0.8125rem', color: '#64748b' }}>
+                      Partial quantities or low-confidence matches submitted by Site Supervisors appear here for 1-click schedule linking.
+                    </div>
                   </div>
-                </div>
-              ) : (
-                fieldLogs
-                  .filter((l) => l.verification_status === 'PENDING')
-                  .map((log) => (
+                ) : (
+                  pendingLogs.map((log) => (
                     <div key={log.log_id} className="queue-item">
                       <div className="queue-item__header">
-                        <div className="queue-item__title">{log.activity_title || 'Unlinked Field Report'}</div>
-                        <span className="badge badge--blue">
-                          {Math.round((log.confidence_score || 0.85) * 100)}% AI Match
-                        </span>
+                        <div className="queue-item__title">
+                          {log.activity_code ? `${log.activity_code}: ` : ''}{log.activity_title || 'Unlinked Field Report'}
+                          {log.activity_department && (
+                            <span style={{ marginLeft: 8, fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>
+                              ({log.activity_department} · +{log.activity_weight ?? 1}% WBS Weight)
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.375rem', alignItems: 'center' }}>
+                          <span className="badge badge--amber">{log.verification_status}</span>
+                          <span className="badge badge--blue">
+                            {Math.round((log.confidence_score ?? 0) * 100)}% AI Match
+                          </span>
+                        </div>
                       </div>
                       <div style={{ fontStyle: 'italic', color: '#334155', fontSize: '0.875rem', margin: '0.5rem 0', background: 'white', padding: '0.625rem', borderRadius: 6, border: '1px solid #e2e8f0' }}>
                         "{log.raw_input_text}"
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: '#475569', marginBottom: '0.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.75rem' }}>
+                        <span>Spatial Ref: <strong>{log.spatial_reference || log.extracted_entities?.location || 'Unassigned'}</strong></span>
+                        {log.quantity_reported != null && (
+                          <span>Reported Qty: <strong>{log.quantity_reported} {log.extracted_entities?.quantity_unit || ''}</strong></span>
+                        )}
+                        <span>Current Task %: <strong>{log.activity_progress ?? 0}%</strong></span>
                       </div>
                       <div className="queue-item__meta" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span>Logged By: <strong>{log.logged_by_name || log.logged_by}</strong></span>
@@ -929,7 +1608,253 @@ export default function SingleTaskWorkspace({
                       </div>
                     </div>
                   ))
+                )}
+              </div>
+
+              {processedLogs.length > 0 && (
+                <div style={{ marginTop: '1.5rem' }}>
+                  <div className="section-heading" style={{ marginBottom: '0.75rem' }}>
+                    NLP Auto-Completed &amp; Audited Execution Logs ({processedLogs.length})
+                  </div>
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Activity</th>
+                          <th>Site Supervisor Report</th>
+                          <th>Match / Status</th>
+                          <th>Task %</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {processedLogs.map((log) => (
+                          <tr key={log.log_id}>
+                            <td className="td-primary">
+                              <div><strong>{log.activity_code || '—'}</strong> · {log.activity_title || 'Unlinked'}</div>
+                              <div style={{ fontSize: '0.6875rem', color: '#64748b' }}>
+                                {log.activity_department || 'General'} · Spatial: {log.spatial_reference || 'N/A'} · By {log.logged_by_name || log.logged_by}
+                              </div>
+                            </td>
+                            <td style={{ maxWidth: 280, fontSize: '0.8125rem' }}>"{log.raw_input_text}"</td>
+                            <td>
+                              <span className={`badge ${log.verification_status === 'REJECTED' ? 'badge--red' : 'badge--green'}`}>
+                                {log.verification_status}
+                              </span>
+                              <div style={{ fontSize: '0.6875rem', color: '#64748b', marginTop: 2 }}>
+                                {Math.round((log.confidence_score ?? 0) * 100)}% NLP confidence
+                              </div>
+                            </td>
+                            <td style={{ fontWeight: 800, color: '#057a55' }}>
+                              {log.activity_progress ?? log.progress_reported_percent ?? 0}%
+                            </td>
+                            <td>
+                              {log.verification_status !== 'REJECTED' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onVerifyLogDirectly(log.log_id, false)}
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ color: '#dc2626' }}
+                                >
+                                  Revert
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* View: Material Reorder Reviews (Planning Engineer Gate) */}
+      {currentView === 'reorder-reviews' && (
+        <div className="card">
+          <div className="card-header">
+            <div>
+              <div className="card-title">
+                <ShoppingCart style={{ width: 18, height: 18, color: '#d97706' }} />
+                Material Reorder Reviews (Planning Engineer Gate)
+              </div>
+              <div className="card-subtitle">
+                Two-stage reorder control: Intercept threshold-triggered material requests, adjust quantities to match WBS schedule demand, and forward to PM for financial authorization.
+              </div>
+            </div>
+            <span className="badge badge--amber">
+              Pending PE Review: {purchaseRequests.filter((p) => p.status === 'PENDING_PE_REVIEW').length}
+            </span>
+          </div>
+          <div className="card-body">
+            {/* Active Requests Requiring PE Triage */}
+            <div className="section-heading" style={{ marginBottom: '1rem' }}>
+              Pending Schedule Interception &amp; Quantity Adjustments
+            </div>
+            {purchaseRequests.filter((p) => p.status === 'PENDING_PE_REVIEW').length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '2.5rem 1rem', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: '1.5rem' }}>
+                <Check style={{ width: 32, height: 32, color: '#057a55', margin: '0 auto 0.5rem' }} />
+                <div style={{ fontWeight: 700, color: '#0f172a' }}>All Low-Stock Purchase Requests Reviewed</div>
+                <div style={{ fontSize: '0.8125rem', color: '#64748b' }}>
+                  When site inventory drops below threshold, requests will queue here for schedule verification.
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2rem' }}>
+                {purchaseRequests
+                  .filter((p) => p.status === 'PENDING_PE_REVIEW')
+                  .map((pr) => {
+                    const currentAdjVal =
+                      peAdjustedQuantities[pr.request_id] !== undefined
+                        ? peAdjustedQuantities[pr.request_id]
+                        : pr.requested_quantity;
+                    const currentNote = peNotesMap[pr.request_id] || '';
+
+                    return (
+                      <div
+                        key={pr.request_id}
+                        style={{
+                          background: '#ffffff',
+                          border: '1.5px solid #fed7aa',
+                          borderRadius: 8,
+                          padding: '1.25rem',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
+                          <div>
+                            <span className="badge badge--amber" style={{ marginRight: '0.5rem' }}>
+                              LOW STOCK BREACH
+                            </span>
+                            <span className="td-mono" style={{ fontWeight: 700 }}>
+                              {pr.request_id}
+                            </span>
+                            <div style={{ fontSize: '1rem', fontWeight: 800, color: '#0f172a', marginTop: '0.25rem' }}>
+                              {pr.material_name || pr.material_id}
+                            </div>
+                          </div>
+                          <div style={{ textAlign: 'right', fontSize: '0.75rem', color: '#64748b' }}>
+                            <div>Requested: <strong>{pr.requested_quantity} Bags / MT</strong></div>
+                            <div>Est. Cost: <strong>₹{(pr.estimated_cost || 450000).toLocaleString('en-IN')}</strong></div>
+                          </div>
+                        </div>
+
+                        {/* PE Adjustment Form */}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', background: '#fffbeb', padding: '1rem', borderRadius: 6, border: '1px solid #fef3c7', marginBottom: '1rem' }}>
+                          <div className="form-group" style={{ marginBottom: 0 }}>
+                            <label className="form-label" style={{ color: '#92400e', fontWeight: 700 }}>
+                              Adjusted Quantity (Schedule Demand)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              onKeyDown={blockNegativeKey}
+                              value={currentAdjVal}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                if (val < 0) {
+                                  triggerNegativeAlert('Adjusted quantity cannot be negative.');
+                                  return;
+                                }
+                                setPeAdjustedQuantities((prev) => ({
+                                  ...prev,
+                                  [pr.request_id]: e.target.value,
+                                }));
+                              }}
+                              className="form-control"
+                              placeholder="e.g. 400"
+                            />
+                          </div>
+
+                          <div className="form-group" style={{ marginBottom: 0 }}>
+                            <label className="form-label" style={{ color: '#92400e', fontWeight: 700 }}>
+                              Schedule Demand Notes &amp; Justification
+                            </label>
+                            <input
+                              type="text"
+                              value={currentNote}
+                              onChange={(e) =>
+                                setPeNotesMap((prev) => ({
+                                  ...prev,
+                                  [pr.request_id]: e.target.value,
+                                }))
+                              }
+                              placeholder="e.g. Confirmed against Pier 15 pour schedule"
+                              className="form-control"
+                            />
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => handlePeSubmitReview(pr.request_id)}
+                            className="btn btn-warning"
+                          >
+                            <ArrowRight style={{ width: 14, height: 14 }} /> Forward to PM for Financial Approval
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* Audit Trail Table of Forwarded / Approved Requests */}
+            <div className="section-heading">Two-Stage Reorder Audit Trail</div>
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>PR Number</th>
+                    <th>Material</th>
+                    <th>Original Qty</th>
+                    <th>PE Adjusted Qty</th>
+                    <th>PE Notes</th>
+                    <th>Stage Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {purchaseRequests.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', padding: '1.5rem', color: '#94a3b8' }}>
+                        No purchase requests in audit history.
+                      </td>
+                    </tr>
+                  ) : (
+                    purchaseRequests.map((pr) => (
+                      <tr key={pr.request_id}>
+                        <td className="td-mono">{pr.request_id}</td>
+                        <td className="td-primary">{pr.material_name || pr.material_id}</td>
+                        <td>{pr.requested_quantity} Bags / MT</td>
+                        <td style={{ fontWeight: 700, color: pr.pe_adjusted_quantity ? '#1c64f2' : '#64748b' }}>
+                          {pr.pe_adjusted_quantity || pr.requested_quantity}
+                        </td>
+                        <td style={{ fontSize: '0.8125rem', color: '#475569' }}>
+                          {pr.pe_notes || '—'}
+                        </td>
+                        <td>
+                          <span
+                            className={`badge ${
+                              pr.status === 'APPROVED_PO_CREATED'
+                                ? 'badge--green'
+                                : pr.status === 'PENDING_PM_APPROVAL'
+                                ? 'badge--blue'
+                                : 'badge--amber'
+                            }`}
+                          >
+                            {pr.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -1239,21 +2164,39 @@ export default function SingleTaskWorkspace({
                     <th>Discipline</th>
                     <th>Spatial Tag</th>
                     <th>Status</th>
+                    <th>Inspection</th>
                     <th>Date</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {drawings.map((d) => (
-                    <tr key={d.id}>
+                  {drawings.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ textAlign: 'center', color: '#64748b', padding: '1.25rem' }}>
+                        No IFC drawings found in database.
+                      </td>
+                    </tr>
+                  ) : drawings.map((d) => (
+                    <tr key={d.drawing_id}>
                       <td className="td-mono">{d.code}</td>
                       <td className="td-primary">{d.title}</td>
-                      <td><strong>{d.rev}</strong></td>
+                      <td><strong>{d.revision}</strong></td>
                       <td>{d.discipline}</td>
-                      <td>{d.spatial}</td>
+                      <td>{d.spatial_tag}</td>
                       <td>
                         <span className="badge badge--green">{d.status}</span>
                       </td>
-                      <td>{d.date}</td>
+                      <td>
+                        <span className={`badge ${
+                          d.inspection_status === 'CERTIFIED_COMPLIANT'
+                            ? 'badge--green'
+                            : d.inspection_status === 'ALIGNMENT_ISSUE_FLAGGED'
+                              ? 'badge--red'
+                              : 'badge--amber'
+                        }`}>
+                          {d.inspection_status || 'PENDING_REVIEW'}
+                        </span>
+                      </td>
+                      <td>{d.issue_date}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1273,42 +2216,63 @@ export default function SingleTaskWorkspace({
                 Site Photo &amp; Structural Tolerances Inspection
               </div>
               <div className="card-subtitle">
-                Inspect geo-tagged field execution photos against design tolerances and certify compliance.
+                Inspect field sheets against design tolerances and persist structural compliance verdicts in DB.
               </div>
             </div>
           </div>
           <div className="card-body">
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-              <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden', background: '#f8fafc' }}>
-                <div style={{ height: 140, background: '#cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontWeight: 600 }}>
-                  <Camera style={{ width: 24, height: 24, marginRight: 6 }} /> Geo-Tagged: Pier 14 Rebar Cage
-                </div>
-                <div style={{ padding: '1rem' }}>
-                  <div style={{ fontWeight: 700, color: '#0f172a' }}>Pier 14 Reinforcement Quality Check</div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', margin: '0.25rem 0 0.75rem' }}>
-                    Photo submitted by Amit Verma (Site Supervisor) · GPS: 28.4595° N, 77.0266° E
-                  </div>
-                  <button onClick={() => showToast('Pier 14 certified compliant with M-45 grade structural spec!', 'success')} className="btn btn-success btn-sm" style={{ width: '100%' }}>
-                    <Check style={{ width: 14, height: 14 }} /> Certify Structural Compliance
-                  </button>
-                </div>
+            {drawings.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                No drawing sheets queued for tolerance inspection.
               </div>
-
-              <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden', background: '#f8fafc' }}>
-                <div style={{ height: 140, background: '#cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontWeight: 600 }}>
-                  <Camera style={{ width: 24, height: 24, marginRight: 6 }} /> Geo-Tagged: Pier 15 Shuttering
-                </div>
-                <div style={{ padding: '1rem' }}>
-                  <div style={{ fontWeight: 700, color: '#0f172a' }}>Pier 15 Alignment &amp; Staging</div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', margin: '0.25rem 0 0.75rem' }}>
-                    Photo submitted by Rakesh Singh (Safety Officer) · Inspection: Fall hazard clamp verified
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
+                {drawings.slice(0, 4).map((d, idx) => (
+                  <div key={d.drawing_id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden', background: '#f8fafc' }}>
+                    <div style={{ height: 120, background: '#cbd5e1', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontWeight: 600, padding: '0 1rem', textAlign: 'center' }}>
+                      <Camera style={{ width: 22, height: 22, marginRight: 6, flexShrink: 0 }} />
+                      {d.code} ({d.spatial_tag || 'Bridge Zone'})
+                    </div>
+                    <div style={{ padding: '1rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{d.title}</div>
+                        <span className={`badge ${
+                          d.inspection_status === 'CERTIFIED_COMPLIANT'
+                            ? 'badge--green'
+                            : d.inspection_status === 'ALIGNMENT_ISSUE_FLAGGED'
+                              ? 'badge--red'
+                              : 'badge--amber'
+                        }`}>
+                          {d.inspection_status || 'PENDING_REVIEW'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: '#64748b', margin: '0.25rem 0 0.75rem' }}>
+                        Revision: <strong>{d.revision}</strong> · Discipline: {d.discipline} · Issued: {d.issue_date}
+                        {d.inspection_notes ? ` · Note: ${d.inspection_notes}` : ''}
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleInspectDrawing(d.drawing_id, 'CERTIFIED_COMPLIANT', `${d.spatial_tag} certified structurally compliant (${d.revision})`)}
+                          className="btn btn-success btn-sm"
+                          style={{ flex: 1 }}
+                        >
+                          <Check style={{ width: 14, height: 14 }} /> {idx === 0 ? 'Certify Structural Compliance' : 'Certify Compliance'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleInspectDrawing(d.drawing_id, 'ALIGNMENT_ISSUE_FLAGGED', `${d.spatial_tag} tolerance realignment flagged`)}
+                          className="btn btn-ghost btn-sm"
+                          style={{ flex: 1, borderColor: '#d97706', color: '#d97706' }}
+                        >
+                          {idx === 1 ? 'Flag Alignment Issue' : 'Flag Issue'}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                  <button onClick={() => showToast('Staging tolerance requires realignment before pour approval.', 'warning')} className="btn btn-ghost btn-sm" style={{ width: '100%', borderColor: '#d97706', color: '#d97706' }}>
-                    Flag Alignment Issue
-                  </button>
-                </div>
+                ))}
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}
@@ -1323,7 +2287,7 @@ export default function SingleTaskWorkspace({
                 Technical RFI Inbox (Request For Information)
               </div>
               <div className="card-subtitle">
-                Resolve site engineering queries, provide official design clarifications, and issue addendums.
+                Resolve site engineering queries, provide official design clarifications, and persist addendums in DB.
               </div>
             </div>
             <span className="badge badge--blue">
@@ -1332,35 +2296,39 @@ export default function SingleTaskWorkspace({
           </div>
           <div className="card-body">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {rfis.map((rfi) => (
-                <div key={rfi.id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', background: '#f8fafc' }}>
+              {rfis.length === 0 ? (
+                <div style={{ textAlign: 'center', color: '#64748b', padding: '1.5rem' }}>
+                  No technical RFIs found in database.
+                </div>
+              ) : rfis.map((rfi) => (
+                <div key={rfi.rfi_id} style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: '1rem', background: '#f8fafc' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.375rem' }}>
                     <span style={{ fontWeight: 800, fontSize: '0.875rem', color: '#0f172a' }}>
-                      {rfi.id}: {rfi.subject}
+                      {rfi.rfi_id}: {rfi.subject}
                     </span>
                     <span className={`badge ${rfi.status === 'ANSWERED' ? 'badge--green' : 'badge--amber'}`}>
                       {rfi.status}
                     </span>
                   </div>
                   <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: '0.5rem' }}>
-                    Raised by {rfi.raisedBy} on {rfi.date}
+                    Raised by {rfi.raised_by_name} on {rfi.raised_date}
                   </div>
 
                   {rfi.status === 'ANSWERED' ? (
                     <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 6, padding: '0.625rem', fontSize: '0.8125rem', color: '#065f46' }}>
-                      <strong>Structural Response:</strong> {rfi.response}
+                      <strong>Structural Response:</strong> {rfi.response_text}
                     </div>
                   ) : (
                     <div style={{ marginTop: '0.5rem' }}>
                       <textarea
                         rows={2}
-                        value={rfiReply}
-                        onChange={(e) => setRfiReply(e.target.value)}
+                        value={rfiReplies[rfi.rfi_id] || ''}
+                        onChange={(e) => setRfiReplies((prev) => ({ ...prev, [rfi.rfi_id]: e.target.value }))}
                         placeholder="Type structural engineering clarification / drawing reference..."
                         className="form-control"
                         style={{ marginBottom: '0.5rem' }}
                       />
-                      <button onClick={() => handleAnswerRfi(rfi.id)} className="btn btn-primary btn-sm">
+                      <button onClick={() => handleAnswerRfi(rfi.rfi_id)} className="btn btn-primary btn-sm">
                         <Send style={{ width: 14, height: 14 }} /> Dispatch RFI Response
                       </button>
                     </div>
@@ -1513,6 +2481,9 @@ export default function SingleTaskWorkspace({
             {/* Sample Prompts */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
               <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', alignSelf: 'center' }}>Try Samples:</span>
+              <button type="button" onClick={() => loadPrompt(0)} className="badge badge--green" style={{ cursor: 'pointer' }}>
+                "ACT-001: P1 Bored Piling Rig Drilling completed"
+              </button>
               <button type="button" onClick={() => loadPrompt(1)} className="badge badge--blue" style={{ cursor: 'pointer' }}>
                 "Aaj Pier 14 pour complete..."
               </button>
@@ -1532,7 +2503,7 @@ export default function SingleTaskWorkspace({
                   value={supText}
                   onChange={(e) => setSupText(e.target.value)}
                   className="form-control"
-                  placeholder="e.g. Aaj Pier 14 ka concrete pour complete ho gaya 4 baje, around 85 cubic meters done. Quality check passed by structural team."
+                  placeholder="e.g. ACT-001: P1 Bored Piling Rig Drilling completed OR Aaj Pier 14 ka concrete pour complete ho gaya, 85 m3 done."
                 />
               </div>
 
@@ -1553,23 +2524,98 @@ export default function SingleTaskWorkspace({
 
             {/* Extraction result candidate if present */}
             {lastExtraction && (
-              <div style={{ marginTop: '1.25rem', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '1rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <div style={{ fontWeight: 700, color: '#065f46', fontSize: '0.875rem' }}>
+              <div style={{ marginTop: '1.25rem', background: lastExtraction.auto_completed ? '#f0fdf4' : '#eff6ff', border: `1px solid ${lastExtraction.auto_completed ? '#bbf7d0' : '#bfdbfe'}`, borderRadius: 8, padding: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div style={{ fontWeight: 700, color: lastExtraction.auto_completed ? '#065f46' : '#1e3a8a', fontSize: '0.875rem' }}>
                     AI Extraction Candidate
                   </div>
-                  <span className="badge badge--green">
-                    {Math.round((lastExtraction.confidence_score || 0.94) * 100)}% Match
-                  </span>
+                  <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                    <span className={`badge ${lastExtraction.auto_completed ? 'badge--green' : 'badge--amber'}`}>
+                      {lastExtraction.auto_completed ? 'AUTO-COMPLETED & ROLLED UP' : (lastExtraction.routing_status || 'QUEUED FOR PLANNER')}
+                    </span>
+                    <span className="badge badge--green">
+                      {Math.round((lastExtraction.confidence_score ?? 0) * 100)}% Match
+                    </span>
+                  </div>
                 </div>
-                <div style={{ fontSize: '0.8125rem', color: '#166534' }}>
-                  Matched to: <strong>{lastExtraction.activity_title || lastExtraction.activity_code || 'WBS Node'}</strong>
+                <div style={{ fontSize: '0.8125rem', color: '#0f172a' }}>
+                  Matched to:{' '}
+                  <strong>
+                    {lastExtraction.matched_activity
+                      ? `${lastExtraction.matched_activity.code}: ${lastExtraction.matched_activity.title}`
+                      : 'Unlinked WBS Entry'}
+                  </strong>
+                  {lastExtraction.matched_activity?.department && (
+                    <span style={{ marginLeft: 6, color: '#475569' }}>
+                      [{lastExtraction.matched_activity.department} · Weight {lastExtraction.matched_activity.weight_percentage ?? 1}%]
+                    </span>
+                  )}
                 </div>
-                <div style={{ fontSize: '0.75rem', color: '#166534', marginTop: '0.25rem' }}>
-                  Location: {lastExtraction.extracted_location || 'Pier 14'} · Progress Update: {lastExtraction.new_progress_percentage || 100}%
+                <div style={{ fontSize: '0.75rem', color: '#334155', marginTop: '0.35rem' }}>
+                  Location: <strong>{lastExtraction.extracted_entities?.location || lastExtraction.matched_activity?.spatial_tag || 'Unassigned'}</strong>
+                  {' · '}Task Progress: <strong>{lastExtraction.new_activity_progress_percent ?? 0}%</strong>
+                  {lastExtraction.new_overall_progress_percent !== undefined && (
+                    <> · Master Bridge Progress: <strong>{lastExtraction.new_overall_progress_percent}%</strong></>
+                  )}
                 </div>
               </div>
             )}
+
+            {/* Submitted DPR Audit History for Supervisor */}
+            <div style={{ marginTop: '1.5rem' }}>
+              <div className="section-heading" style={{ marginBottom: '0.5rem' }}>
+                Submitted Daily Progress Reports — DB Audit Trail ({fieldLogs.length})
+              </div>
+              {fieldLogs.length === 0 ? (
+                <div style={{ fontSize: '0.8125rem', color: '#64748b', background: '#f8fafc', padding: '1rem', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                  No daily progress reports submitted yet. Submit an activity above (e.g. ACT-001) to trigger NLP schedule linking &amp; department progress rollup.
+                </div>
+              ) : (
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Matched WBS Task</th>
+                        <th>Submitted DPR Text</th>
+                        <th>Dept / Weight</th>
+                        <th>Task %</th>
+                        <th>Workflow Routing</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fieldLogs.slice(0, 12).map((log) => (
+                        <tr key={log.log_id}>
+                          <td className="td-primary">
+                            <strong>{log.activity_code || '—'}</strong> · {log.activity_title || 'Unlinked'}
+                            <div style={{ fontSize: '0.6875rem', color: '#64748b' }}>
+                              Spatial: {log.spatial_reference || 'N/A'}
+                            </div>
+                          </td>
+                          <td style={{ maxWidth: 260, fontSize: '0.8125rem' }}>"{log.raw_input_text}"</td>
+                          <td>
+                            {log.activity_department || 'General'} ({log.activity_weight ?? 1}%)
+                          </td>
+                          <td style={{ fontWeight: 800, color: (log.activity_progress ?? 0) >= 100 ? '#057a55' : '#1c64f2' }}>
+                            {log.activity_progress ?? log.progress_reported_percent ?? 0}%
+                          </td>
+                          <td>
+                            <span className={`badge ${
+                              log.verification_status === 'AUTO_VERIFIED_NLP' || log.verification_status === 'APPROVED'
+                                ? 'badge--green'
+                                : log.verification_status === 'REJECTED'
+                                  ? 'badge--red'
+                                  : 'badge--amber'
+                            }`}>
+                              {log.verification_status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1602,13 +2648,31 @@ export default function SingleTaskWorkspace({
               </div>
 
               <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Quantity Consumed</label>
+                <label className="form-label">
+                  Quantity Consumed
+                  {(() => {
+                    const activeMat = materials.find((m) => m.material_id === (consMatId || materials[0]?.material_id));
+                    return activeMat ? (
+                      <span style={{ marginLeft: 6, fontSize: '0.75rem', fontWeight: 700, color: '#057a55' }}>
+                        (Available: {activeMat.current_stock} {activeMat.unit_of_measure})
+                      </span>
+                    ) : null;
+                  })()}
+                </label>
                 <input
                   type="number"
                   step="0.1"
+                  min="0"
+                  onKeyDown={blockNegativeKey}
                   required
                   value={consQty}
-                  onChange={(e) => setConsQty(e.target.value)}
+                  onChange={(e) => {
+                    if (parseFloat(e.target.value) < 0) {
+                      triggerNegativeAlert('Quantity consumed cannot be negative.');
+                      return;
+                    }
+                    setConsQty(e.target.value);
+                  }}
                   placeholder="e.g. 50"
                   className="form-control"
                 />
@@ -1707,9 +2771,17 @@ export default function SingleTaskWorkspace({
                 <input
                   type="number"
                   step="0.1"
+                  min="0"
+                  onKeyDown={blockNegativeKey}
                   required
                   value={restockQty}
-                  onChange={(e) => setRestockQty(e.target.value)}
+                  onChange={(e) => {
+                    if (parseFloat(e.target.value) < 0) {
+                      triggerNegativeAlert('Quantity received cannot be negative.');
+                      return;
+                    }
+                    setRestockQty(e.target.value);
+                  }}
                   placeholder="e.g. 500"
                   className="form-control"
                 />
@@ -1785,7 +2857,7 @@ export default function SingleTaskWorkspace({
                         {alert.description}
                       </div>
                       <div className="queue-item__actions" style={{ marginTop: '0.75rem' }}>
-                        <button onClick={() => onRespondSafetyAlert(alert.alert_id, 'RESOLVED')} className="btn btn-success btn-sm">
+                        <button onClick={() => onRespondSafetyAlert(alert.alert_id, 'RESOLVE_LOCALLY')} className="btn btn-success btn-sm">
                           <Check style={{ width: 14, height: 14 }} /> Resolve Locally (Safe)
                         </button>
                         <button onClick={() => onRespondSafetyAlert(alert.alert_id, 'ESCALATE_TO_PLANNER')} className="btn btn-stop-work" style={{ height: 36, fontSize: '0.8125rem' }}>
@@ -1875,6 +2947,113 @@ export default function SingleTaskWorkspace({
                   <button type="button" onClick={() => setSkilled(skilled + 1)} className="counter-btn">+</button>
                 </div>
               </div>
+
+              {/* Dynamic Custom Labor Type Blocks */}
+              {customLaborList.map((cat) => {
+                const key = cat.category_id || cat.trade_name;
+                const cnt = customCounts[key] || 0;
+                return (
+                  <div
+                    key={key}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '0.875rem 1rem',
+                      background: '#f0f9ff',
+                      border: '1.5px solid #bae6fd',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '0.875rem', fontWeight: 800, color: '#0369a1' }}>
+                        {cat.trade_name} (Custom Trade)
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: '#0284c7' }}>
+                        ₹{Number(cat.daily_wage_rate || 0).toLocaleString('en-IN')} / day custom rate
+                      </div>
+                    </div>
+                    <div className="counter-wrap">
+                      <button
+                        type="button"
+                        onClick={() => handleCustomCountChange(key, -1)}
+                        className="counter-btn"
+                      >
+                        −
+                      </button>
+                      <span className="counter-display">{cnt}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCustomCountChange(key, 1)}
+                        className="counter-btn"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Add Custom Labor Type Form / Trigger */}
+            <div style={{ marginBottom: '1.25rem' }}>
+              {!showAddTradeForm ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAddTradeForm(true)}
+                  className="btn btn-ghost btn-sm"
+                  style={{ color: '#0284c7', border: '1px dashed #38bdf8', width: '100%', padding: '0.625rem' }}
+                >
+                  <Plus style={{ width: 14, height: 14 }} /> Add Custom Labor Type (e.g. Plumber, Welder, Electrician)
+                </button>
+              ) : (
+                <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8, padding: '1rem' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: '#0f172a', marginBottom: '0.5rem' }}>
+                    Define Custom Labor Category
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', alignItems: 'flex-end' }}>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Trade / Specialty Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={newTradeName}
+                        onChange={(e) => setNewTradeName(e.target.value)}
+                        placeholder="e.g. Certified Welder"
+                        className="form-control"
+                      />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">Daily Wage Rate (₹ / Day)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="50"
+                        onKeyDown={blockNegativeKey}
+                        required
+                        value={newTradeWage}
+                        onChange={(e) => {
+                          if (parseFloat(e.target.value) < 0) {
+                            triggerNegativeAlert('Wage rate cannot be negative.');
+                            return;
+                          }
+                          setNewTradeWage(e.target.value);
+                        }}
+                        placeholder="e.g. 1100"
+                        className="form-control"
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <button type="button" onClick={handleAddCustomTrade} className="btn btn-primary" style={{ height: 42 }}>
+                        <Plus style={{ width: 14, height: 14 }} /> Save Trade
+                      </button>
+                      <button type="button" onClick={() => setShowAddTradeForm(false)} className="btn btn-ghost" style={{ height: 42 }}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Calculations Summary */}
@@ -1954,45 +3133,71 @@ export default function SingleTaskWorkspace({
                 Assigned Work List (Execution Tasks)
               </div>
               <div className="card-subtitle">
-                Tasks assigned to this gang for Pier 14 &amp; Pier 15 substructure works.
+                Live execution tasks from the 100-task WBS schedule assigned across site zones.
               </div>
             </div>
+            <span className="badge badge--blue">Tasks: {activities.length}</span>
           </div>
           <div className="card-body">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <div className="activity-row">
-                <CheckSquare style={{ width: 16, height: 16, color: '#057a55' }} />
-                <div className="activity-row__info">
-                  <div className="activity-row__code">ACT-P14-SHUT · Pier-14</div>
-                  <div className="activity-row__title">Pier 14 Shuttering Assembly &amp; Alignment</div>
-                  <div className="activity-row__dates">Target: Today · Scope: Raj Gang #1</div>
-                </div>
-                <span className="badge badge--green">COMPLETED</span>
+            {activities.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b' }}>
+                No execution tasks loaded from schedule.
               </div>
-
-              <div className="activity-row activity-row--critical">
-                <Flame style={{ width: 16, height: 16, color: '#d97706' }} />
-                <div className="activity-row__info">
-                  <div className="activity-row__code">ACT-P14-POUR · Pier-14</div>
-                  <div className="activity-row__title">Pier 14 Concrete Pour (85 m3 M-45 grade)</div>
-                  <div className="activity-row__dates">Target: In Progress · Next Shift</div>
-                </div>
-                <span className="badge badge--blue">IN PROGRESS</span>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {[...activities]
+                  .sort((a, b) =>
+                    ((b.actual_progress_percentage || 0) - (a.actual_progress_percentage || 0)) ||
+                    (Number(Boolean(b.is_critical_path)) - Number(Boolean(a.is_critical_path))) ||
+                    String(a.code || '').localeCompare(String(b.code || ''))
+                  )
+                  .slice(0, 12)
+                  .map((act) => {
+                    const statusBadge =
+                      act.status === 'COMPLETED'
+                        ? 'badge--green'
+                        : act.status === 'IN_PROGRESS'
+                          ? 'badge--blue'
+                          : act.status === 'DELAYED'
+                            ? 'badge--red'
+                            : 'badge--grey';
+                    return (
+                      <div key={act.activity_id} className={`activity-row ${act.is_critical_path ? 'activity-row--critical' : ''}`}>
+                        {act.status === 'COMPLETED' ? (
+                          <CheckSquare style={{ width: 16, height: 16, color: '#057a55' }} />
+                        ) : act.is_critical_path ? (
+                          <Flame style={{ width: 16, height: 16, color: '#d97706' }} />
+                        ) : (
+                          <Clock style={{ width: 16, height: 16, color: '#94a3b8' }} />
+                        )}
+                        <div className="activity-row__info">
+                          <div className="activity-row__code">
+                            {act.code} · {act.spatial_tag || 'Site-Wide'} · {act.department || 'Civil'}
+                          </div>
+                          <div className="activity-row__title">{act.title}</div>
+                          <div className="activity-row__dates">
+                            Window: {act.planned_start} → {act.planned_finish} · Progress: <strong>{act.actual_progress_percentage ?? 0}%</strong>
+                          </div>
+                        </div>
+                        <span className={`badge ${statusBadge}`}>{act.status || 'NOT_STARTED'}</span>
+                      </div>
+                    );
+                  })}
               </div>
-
-              <div className="activity-row">
-                <Clock style={{ width: 16, height: 16, color: '#94a3b8' }} />
-                <div className="activity-row__info">
-                  <div className="activity-row__code">ACT-P15-SHUT · Pier-15</div>
-                  <div className="activity-row__title">Pier 15 Shuttering &amp; Rebar Prep</div>
-                  <div className="activity-row__dates">Scheduled: Tomorrow</div>
-                </div>
-                <span className="badge badge--grey">NOT STARTED</span>
-              </div>
-            </div>
+            )}
           </div>
         </div>
       )}
+        </>
+      )}
+
+      {/* Negative Value & Invalid Operation Alert Modal */}
+      <NegativeValueAlertModal
+        isOpen={isNegativeModalOpen}
+        onClose={() => setIsNegativeModalOpen(false)}
+        title={negativeModalTitle}
+        message={negativeModalMsg}
+      />
     </div>
   );
 }

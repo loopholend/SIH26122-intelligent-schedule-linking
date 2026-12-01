@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 from ..database import get_db_connection
+from .notification_service import create_notification
 
 def create_safety_alert(project_id: str, safety_officer_id: str, description: str, severity: str, location_tag: str = None, photo_evidence_url: str = None, wbs_node_id: str = None) -> dict:
     conn = get_db_connection()
@@ -14,6 +15,28 @@ def create_safety_alert(project_id: str, safety_officer_id: str, description: st
 
     conn.commit()
     conn.close()
+
+    # If critical stop-work alert, trigger high-priority notification to supervisor and PM
+    if severity == "CRITICAL_STOP_WORK":
+        create_notification(
+            project_id=project_id,
+            title=f"CRITICAL STOP-WORK ALERT: {location_tag or 'Site'}",
+            message=description,
+            notification_type="SAFETY_STOP_WORK",
+            severity="CRITICAL",
+            recipient_role="FIELD_REPORTER",
+            metadata={"alert_id": alert_id, "location_tag": location_tag, "severity": severity}
+        )
+        create_notification(
+            project_id=project_id,
+            title=f"Safety Stop-Work Issued: {location_tag or 'Site'}",
+            message=description,
+            notification_type="SAFETY_STOP_WORK",
+            severity="CRITICAL",
+            recipient_role="PROJECT_ADMIN",
+            metadata={"alert_id": alert_id, "location_tag": location_tag}
+        )
+
     return {
         "alert_id": alert_id,
         "severity": severity,
@@ -30,7 +53,8 @@ def respond_to_safety_alert(alert_id: str, supervisor_id: str, action: str, supe
     cur = conn.cursor()
 
     now = datetime.now().isoformat()
-    new_status = "RESOLVED_LOCALLY" if action == "RESOLVE_LOCALLY" else "ESCALATED_TO_PLANNER"
+    is_resolve = action in ("RESOLVE_LOCALLY", "RESOLVED")
+    new_status = "RESOLVED_LOCALLY" if is_resolve else "ESCALATED_TO_PLANNER"
 
     cur.execute("""
     UPDATE safety_alerts

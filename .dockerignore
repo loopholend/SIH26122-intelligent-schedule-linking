@@ -1,0 +1,50 @@
+# Version control
+.git/
+.gitignore
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+.venv_py315/
+venv/
+ENV/
+env/
+
+# Secrets & local runtime files
+.env
+.env.*
+*.env
+
+# Node & frontend build
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/scripts/
+
+# SQLite local runtime files
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Verification & scratch artifacts
+*.png
+*.jpg
+*.jpeg
+*.log
+screenshot.py
+plan.md
+
+# OS / Editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

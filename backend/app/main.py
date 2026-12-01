@@ -14,7 +14,8 @@ from .routers import (
     material_router,
     labour_router,
     safety_router,
-    demo_router
+    demo_router,
+    notification_router
 )
 
 app = FastAPI(
@@ -25,7 +26,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -39,6 +40,7 @@ app.include_router(material_router.router)
 app.include_router(labour_router.router)
 app.include_router(safety_router.router)
 app.include_router(demo_router.router)
+app.include_router(notification_router.router)
 
 # Mount Frontend Files (React Build or Static)
 BASE_DIR = Path(__file__).resolve().parent.parent.parent

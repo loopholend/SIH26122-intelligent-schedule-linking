@@ -1,0 +1,20 @@
+FROM python:3.12-alpine
+
+# Prevent bytecode generation and configure lightweight Python runtime
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+# Install Python dependencies without caching wheels
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy backend application source and sample schedule datasets
+COPY backend/ ./backend/
+COPY sample_data/ ./sample_data/
+
+EXPOSE 8000
+
+CMD ["uvicorn", "backend.app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

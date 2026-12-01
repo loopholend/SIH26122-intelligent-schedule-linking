@@ -29,8 +29,9 @@ import {
   ClipboardList,
   Receipt,
   CheckSquare,
+  BarChart3,
 } from 'lucide-react';
-import { ROLE_DEFINITIONS, ROLE_MENU_ITEMS, CANONICAL_ROLES } from '../constants/roles';
+import { ROLE_DEFINITIONS, ROLE_MENU_ITEMS, CANONICAL_ROLES, toCanonicalRole } from '../constants/roles';
 
 // Icon map helper
 const ICON_MAP = {
@@ -60,6 +61,7 @@ const ICON_MAP = {
   ClipboardList,
   Receipt,
   CheckSquare,
+  BarChart3,
 };
 
 export default function SidebarDrawer({
@@ -71,8 +73,9 @@ export default function SidebarDrawer({
   onSelectRole,
   onSignOut,
 }) {
-  const currentDef = ROLE_DEFINITIONS[currentRole] || ROLE_DEFINITIONS.PLANNING_ENGINEER;
-  const menuItems = ROLE_MENU_ITEMS[currentRole] || ROLE_MENU_ITEMS.PLANNING_ENGINEER;
+  const canonical = toCanonicalRole(currentRole);
+  const currentDef = ROLE_DEFINITIONS[canonical] || ROLE_DEFINITIONS.SCHEDULE_CONTROLLER;
+  const menuItems = ROLE_MENU_ITEMS[canonical] || [];
 
   return (
     <>
@@ -163,7 +166,7 @@ export default function SidebarDrawer({
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
               {CANONICAL_ROLES.map((r) => {
-                const isCur = r.key === currentRole;
+                const isCur = r.key === canonical;
                 return (
                   <button
                     key={r.key}

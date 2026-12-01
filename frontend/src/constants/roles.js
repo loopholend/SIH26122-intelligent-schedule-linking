@@ -297,16 +297,31 @@ export const CANONICAL_ROLES = [
   { key: "CREW_LEAD", label: "7. Gang Leader (CREW_LEAD)" },
 ];
 
+export const toCanonicalRole = (roleKey) => {
+  if (!roleKey) return 'SCHEDULE_CONTROLLER';
+  const r = String(roleKey).toUpperCase();
+  if (r === 'SITE_SUPERVISOR' || r === 'FIELD_REPORTER') return 'FIELD_REPORTER';
+  if (r === 'PLANNING_ENGINEER' || r === 'SCHEDULE_CONTROLLER') return 'SCHEDULE_CONTROLLER';
+  if (r === 'PROJECT_MANAGER' || r === 'PROJECT_ADMIN') return 'PROJECT_ADMIN';
+  if (r === 'EXECUTIVE_CLIENT' || r === 'EXECUTIVE_AUDITOR') return 'EXECUTIVE_AUDITOR';
+  if (r === 'SAFETY_OFFICER' || r === 'SAFETY_INSPECTOR') return 'SAFETY_INSPECTOR';
+  if (r === 'DESIGN_ENGINEER' || r === 'DESIGN_AUTHORITY') return 'DESIGN_AUTHORITY';
+  if (r === 'GANG_LEADER' || r === 'CREW_LEAD') return 'CREW_LEAD';
+  return r;
+};
+
 // Exact 3-Bar Menu items strictly mapped per role as specified in requirements
 export const ROLE_MENU_ITEMS = {
   // 1. Minister / Govt Client
   EXECUTIVE_AUDITOR: [
     { id: "macro-progress", label: "Macro Progress Overview", icon: "TrendingUp" },
+    { id: "progress-graphs", label: "Progress by Graph", icon: "BarChart3" },
     { id: "budget-summary", label: "Budget Summary", icon: "DollarSign" },
     { id: "delay-risk", label: "Delay & Risk Summary", icon: "AlertTriangle" },
   ],
   EXECUTIVE_CLIENT: [
     { id: "macro-progress", label: "Macro Progress Overview", icon: "TrendingUp" },
+    { id: "progress-graphs", label: "Progress by Graph", icon: "BarChart3" },
     { id: "budget-summary", label: "Budget Summary", icon: "DollarSign" },
     { id: "delay-risk", label: "Delay & Risk Summary", icon: "AlertTriangle" },
   ],
@@ -314,12 +329,14 @@ export const ROLE_MENU_ITEMS = {
   // 2. Project Manager / Contractor Head
   PROJECT_ADMIN: [
     { id: "project-health", label: "Project Health Dashboard", icon: "Activity" },
+    { id: "progress-graphs", label: "Progress by Graph", icon: "BarChart3" },
     { id: "dept-budgets", label: "Department Budgets", icon: "PieChart" },
     { id: "reorder-approvals", label: "Material Reorder Approvals", icon: "ShoppingCart" },
     { id: "manage-members", label: "Manage Project Members", icon: "UserPlus" },
   ],
   PROJECT_MANAGER: [
     { id: "project-health", label: "Project Health Dashboard", icon: "Activity" },
+    { id: "progress-graphs", label: "Progress by Graph", icon: "BarChart3" },
     { id: "dept-budgets", label: "Department Budgets", icon: "PieChart" },
     { id: "reorder-approvals", label: "Material Reorder Approvals", icon: "ShoppingCart" },
     { id: "manage-members", label: "Manage Project Members", icon: "UserPlus" },
@@ -328,8 +345,10 @@ export const ROLE_MENU_ITEMS = {
   // 3. Planning Engineer
   SCHEDULE_CONTROLLER: [
     { id: "master-schedule", label: "Master Schedule & WBS", icon: "CalendarRange" },
+    { id: "progress-graphs", label: "Progress by Graph", icon: "BarChart3" },
     { id: "schedule-revisions", label: "Schedule Revisions (Git History)", icon: "GitBranch" },
     { id: "ai-review-inbox", label: "AI Progress Review Inbox", icon: "Sparkles" },
+    { id: "reorder-reviews", label: "Material Reorder Reviews", icon: "ShoppingCart" },
     { id: "material-master", label: "Material Master Setup", icon: "Package" },
     { id: "wage-approvals", label: "Labour Wage Approvals", icon: "BadgeCheck" },
     { id: "hindrance-register", label: "Hindrance Register", icon: "FileWarning" },
@@ -337,8 +356,10 @@ export const ROLE_MENU_ITEMS = {
   ],
   PLANNING_ENGINEER: [
     { id: "master-schedule", label: "Master Schedule & WBS", icon: "CalendarRange" },
+    { id: "progress-graphs", label: "Progress by Graph", icon: "BarChart3" },
     { id: "schedule-revisions", label: "Schedule Revisions (Git History)", icon: "GitBranch" },
     { id: "ai-review-inbox", label: "AI Progress Review Inbox", icon: "Sparkles" },
+    { id: "reorder-reviews", label: "Material Reorder Reviews", icon: "ShoppingCart" },
     { id: "material-master", label: "Material Master Setup", icon: "Package" },
     { id: "wage-approvals", label: "Labour Wage Approvals", icon: "BadgeCheck" },
     { id: "hindrance-register", label: "Hindrance Register", icon: "FileWarning" },

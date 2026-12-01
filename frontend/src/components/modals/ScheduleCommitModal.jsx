@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { GitCommit, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { ROLE_DEFINITIONS } from '../../constants/roles';
@@ -18,6 +18,21 @@ export default function ScheduleCommitModal({
   const [message, setMessage] = useState('');
   const [reason, setReason] = useState('Monsoon adjustment');
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (activities?.length > 0 && !activityId) {
+      setActivityId(activities[0].activity_id);
+    }
+  }, [activities, activityId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -63,8 +78,8 @@ export default function ScheduleCommitModal({
   };
 
   return (
-    <div className="modal-overlay">
-      <div className="modal-box">
+    <div className="modal-overlay" onClick={onClose} style={{ zIndex: 2000 }}>
+      <div className="modal-box" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <div className="modal-title">

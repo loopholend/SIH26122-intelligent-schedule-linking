@@ -1,194 +1,163 @@
-# SIH26122 - Intelligent Data Capture & Schedule-Linking Layer
+# SIH26122 — Intelligent Data Capture & Schedule-Linking Layer
 
-> **The Planning-to-Execution Bridge for Infrastructure Project Management: Real-Time Actual Progress Tracking**
+> **Planning-to-Execution Bridge for Infrastructure Project Management: Real-Time Weighted Progress, Material Ledger & Labour Muster Control**
 
 ---
 
-## 1. System Purpose & Core Dilemma
+## 1. Overview & Architecture
 
-In large Indian infrastructure projects (bridges, elevated metro viaducts, highways, energy EPC), there is a persistent, costly disconnect between:
-1. **The Planned Project**: Structured WBS, milestones, and master schedules (Primavera P6, MS Project, or Excel).
-2. **The Field Execution**: Messy, real-time daily reports communicated via WhatsApp, Hinglish voice notes, or physical site diaries.
+In large civil infrastructure projects (viaducts, bridges, highways), master schedules live in Primavera P6 / MS Project / CSV WBS while ground progress arrives as daily Hinglish/text supervisor updates, goods-inward challans, safety alerts, and subcontractor gang musters.
+
+This system bridges field execution directly to the master schedule across **7 Capability-Based Access Control (CBAC) roles**, backed by **HMAC-signed `HttpOnly` cookie sessions (`sih_session`)**, **SQLite (local dev)** or **PostgreSQL 16 (Docker)**, a **FastAPI** backend, and a **React 19 + Vite** frontend.
 
 ```text
-PLANNED PROJECT
-      ↓
-WBS / Activities / Schedule
-      ↓
-FIELD EXECUTION
-      ↓
-MESSY FIELD REPORTS (Vernacular Hinglish text/voice)
-      ↓
-AI EXTRACTION (NLP: location, activity, status, hindrance, quantity)
-      ↓
-SCHEDULE LINKING (Semantic candidate ranking & confidence scoring)
-      ↓
-PLANNER VERIFICATION
-      ↓
-ACTUAL PROGRESS (Rolls up to master progress bars)
+Site Supervisor DPR (e.g. "ACT-001: P1 Bored Piling Rig Drilling completed" or Hinglish)
+   │
+   ▼
+NLP Entity Extraction & 100-Task WBS Matching (backend/app/services/ai_extractor_service.py)
+   ├── High-confidence full task completion ──► Auto-marks task 100% COMPLETED
+   └── Partial physical quantity / low match ─► Queues in Planning Engineer AI Review Inbox
+   │
+   ▼
+Live Database Rollup (backend/app/services/progress_service.py)
+   ├── Overall Bridge Weighted Progress (0.0% → 100.0% across 100 weighted tasks)
+   ├── 4-Department Progress: Civil (65%) · Electrical (15%) · Structural (12%) · HSE (8%)
+   └── L2 WBS Section Rollups + Cross-Role Notifications & Traceability 360°
 ```
 
-This project provides an **intelligent data capture and schedule-linking layer**. It is **not** an expanded construction ERP. It is strictly bounded to capture what is actually happening on site and connect it directly to the planned project structure.
+---
+
+## 2. Core Features Implemented
+
+* **Strict Cookie-Backed CBAC Across 7 Roles** ([session_service.py](backend/app/services/session_service.py), [roles.js](frontend/src/constants/roles.js)):
+  * **Minister / Govt Client (`EXECUTIVE_AUDITOR`)**: Read-only macro L1/L2 progress, Graph view, live Budget Summary (`department_budgets`), and Delay & EoT Claims.
+  * **Project Manager (`PROJECT_ADMIN`)**: Project Health & Critical Path dashboard, Department Budget allocation (`LABOUR`, `CIVIL`, `ELECTRICAL`, `HSE`), Stage-2 Material PO 1-click approvals (`CIVIL` budget zero-floor deducted), and project team management.
+  * **Planning Engineer (`SCHEDULE_CONTROLLER`)**: 100-task WBS, Git-style schedule versioning (`schedule_commits`, diff, blame), Primavera `.XER` / CSV / MS Project importers, AI Progress Review Inbox & revert audit, Stage-1 Material Reorder Quantity review, Labour Wage Sign-off, and Hindrance Register.
+  * **Design Authority (`DESIGN_AUTHORITY`)**: Database-persisted IFC Structural Drawings (`construction_drawings`), Tolerance Compliance Inspections, and Technical RFI Inbox (`site_rfis`).
+  * **Safety Officer (`SAFETY_INSPECTOR`)**: Digital Stop-Work Hazard notices (`CRITICAL_STOP_WORK`) triggering sticky top safety alerts.
+  * **Site Supervisor (`FIELD_REPORTER`)**: NLP Daily Progress submission + DB audit trail, Material Consumption with negative & insufficient-stock popup blockers, Gate Restock inward challans, and Safety Inbox resolution/escalation.
+  * **Gang Leader (`CREW_LEAD`)**: Daily Attendance Muster + custom trade categories (`Plumber`, `Welder`, `Electrician`) with formula-based wage calculation and Planning Engineer approval tracking.
+* **Two-Stage Material Reorder & Zero-Floor Guards** ([material_service.py](backend/app/services/material_service.py)):
+  * Strictly blocks negative inputs **and** deductions exceeding available `current_stock` (`Invalid Operation — Insufficient Stock` modal on frontend + HTTP `400` zero-floor check on backend).
+  * Drops below `minimum_threshold` automatically trigger Low-Stock Login Modals and route Purchase Requests **Site Supervisor → Planning Engineer (quantity edit) → Project Manager (PO approval & `CIVIL` budget deduction)**.
+* **Labor Department Envelope & Exhaustion Protection** ([labour_service.py](backend/app/services/labour_service.py)):
+  * Automatically deducts approved gang wages from `LABOUR` department balance; blocks payouts exceeding remaining balance and dispatches a `CRITICAL` notification to the Project Manager.
 
 ---
 
-## 2. Core Domain Boundaries (6 Major Workstreams)
-
-The architecture is bounded to **exactly 6 operational entities**:
-
-| Domain | Responsibility | Key Mechanics |
-| :--- | :--- | :--- |
-| **1. Project & Users / Authority** | Project creation, organizations, users, memberships, roles, permissions, department/work package scopes. | Capability-based authority (`ROLE` &rarr; `PERMISSIONS` &rarr; `SCOPE`). No hardcoded user counts or rigid hierarchies. |
-| **2. Planning & Schedule** | WBS (L1–L6), activities, dependencies, baseline freezing, Git-style schedule versioning, and format importers. | One-time baseline freeze. Git commits (`hash`, `author`, `reason`, `diff`, `blame`). Supports Primavera XER, MS Project, CSV/Excel, and Manual Web Schedule. |
-| **3. Field Execution & AI Linking** | Voice/text ingestion, AI entity extraction, semantic candidate matching, and planner verification. | NLP extracts location, activity, status, time, hindrance. Ranks WBS candidates with confidence scores. Progress calculated from verified data (`PERCENTAGE`, `QUANTITY`, `MILESTONE`). |
-| **4. Materials** | Planned BOQ, inventory, consumption, restock, thresholds, purchase requests, PM sign-off. | Derived stock from immutable transaction ledger (`OPENING_STOCK`, `CONSUMPTION`, `RESTOCK`, etc.). Stock $\le$ threshold triggers auto Purchase Request &rarr; PM budget check & approval &rarr; supplier dispatch. |
-| **5. Labour** | Gang/crew, daily muster, tiered skill counts, statutory wage formula, payment approvals. | Gang leader submits headcount (Unskilled, Semi-skilled, Skilled). Auto wage calc $(N_u \times W_u) + (N_{ss} \times W_{ss}) + (N_s \times W_s)$. Planner 1-click verification to `APPROVED_FOR_PAYMENT`. |
-| **6. Safety & Hindrance** | Hazard alerts, stop-work notices, supervisor response, statutory hindrance register, critical path delay. | Safety Officer issues stop-work alert &rarr; Site supervisor resolves locally or escalates to planner &rarr; Planner logs statutory hindrance with schedule impact (fault kept unassigned without bias). |
-
-### Explicitly Out of Scope
-To maintain prototype focus, the following are strictly excluded from core tables and business logic:
-- QA/QC concrete/soil/steel testing (cube testing, compression strength)
-- Full RFI, BIM, and CAD management
-- Fleet / heavy equipment telemetry
-- Full procurement ERP / accounts payable / banking gateway / full payroll
-- Contract / legal claims arbitration engines
-- Drone computer vision detection
-
----
-
-## 3. Supported Schedule Formats (India-Specific Context)
-
-Indian projects range from mega-highways using Primavera P6 to mid-scale state viaducts using Excel or manual schedules:
-- **Option 1**: Import Primavera P6 (`.XER` tables `%T PROJWBS` and `%T TASK`).
-- **Option 2**: Import MS Project-compatible schedule data.
-- **Option 3**: Import Excel / CSV tabular schedules.
-- **Option 4**: Create WBS and activities manually inside the web interface.
-
-All external inputs are normalized into the platform's unified schedule entity model.
-
----
-
-## 4. Capability-Based Authority Matrix
-
-Authority is dynamic and project-scoped, not a simple linear hierarchy.
-
-```text
-USER ──► PROJECT MEMBERSHIP ──► ROLE ──► PERMISSIONS ──► SCOPE
-```
-
-### Supported Core Roles
-1. **Executive / Client** (`EXECUTIVE_CLIENT`): Strategic milestone progress bars, overall budget, macro read-only.
-2. **Project Manager** (`PROJECT_MANAGER`): Operations, budget envelopes, 1-click purchase request approvals, inter-department coordination.
-3. **Planning Engineer** (`PLANNING_ENGINEER`): Baseline freeze, WBS custodian, AI-link review inbox, muster wage sign-off, statutory hindrance recording.
-4. **Structural / Design Engineer** (`DESIGN_ENGINEER`): WBS technical review and alignment drawings.
-5. **Safety Officer** (`SAFETY_OFFICER`): Hazard photo inspection and digital Stop-Work alerts.
-6. **Site Supervisor / Junior Engineer** (`SITE_SUPERVISOR`): Daily Hinglish voice/text updates, material consumption tally, Restock receipt entries, safety escalation.
-7. **Subcontractor / Gang Leader** (`GANG_LEADER`): Daily muster submission by skill tier (Unskilled, Semi-skilled, Skilled) and payment request tracking.
-
----
-
-## 5. Three Demonstrated End-to-End Workflows
-
-### 🎬 Workflow 1: Field Data Capture, AI Linking, Progress Rollup & Material Reorder
-1. Site Supervisor submits vernacular voice report:
-   > *"Pier 14 ka shuttering 4 baje complete ho gaya, rain ki wajah se concrete nahi hua."*
-2. AI extracts: `location: Pier 14`, `activity: Shuttering`, `status: COMPLETED`, `time: 16:00`, `hindrance: Rain`, `next_activity: Concrete`.
-3. AI matches WBS activity: `ACT-P14-SHUT (Pier 14 Shuttering & Formwork Staging)` with **94% confidence**.
-4. Planning Engineer confirms match in 1-click &rarr; Activity progress updates to 100% &rarr; Executive progress bar updates.
-5. Supervisor records daily cement consumption (15 MT).
-6. Derived stock drops to 47 MT ($\le$ 50 MT minimum threshold) &rarr; Automated Purchase Request generated.
-7. Project Manager checks budget and approves &rarr; Supplier notified &rarr; Supervisor logs restock with delivery challan.
-
-### ⚠️ Workflow 2: Safety Stop-Work Notice, Supervisor Escalation & Statutory Hindrance
-1. Safety Officer spots defective staging scaffold rope at Pier 15 &rarr; Issues `CRITICAL_STOP_WORK` alert.
-2. Site Supervisor inspects site &rarr; Chooses **Escalate to Planning Engineer** with a 48-hour delay warning.
-3. Planning Engineer formally records the delay in the **Statutory Hindrance Register**, calculating downstream critical path slippage (fault kept unassigned).
-
-### 👷 Workflow 3: Gang Leader Daily Muster & Automated Wage Calculation
-1. Gang Leader logs daily headcount: **12 Unskilled**, **6 Semi-skilled**, **4 Skilled** (22 workers).
-2. System calculates wages: $(12 \times 650) + (6 \times 850) + (4 \times 1200) = ₹17,700.00$.
-3. Planning Engineer cross-checks output against verified physical progress and approves.
-4. Status changes to **`APPROVED_FOR_PAYMENT`**.
-
----
-
-## 6. Project Structure
+## 3. Project Structure
 
 ```text
 major/
 ├── backend/
+│   ├── Dockerfile                   # Slim Python 3.12-alpine backend image
+│   ├── requirements.txt             # FastAPI, Uvicorn, Pydantic, psycopg, pytest
 │   ├── app/
-│   │   ├── main.py                     # FastAPI application entrypoint & static/SPA mounting
-│   │   ├── database.py                 # SQLite schema with foreign keys & WAL mode (auto-initialized)
-│   │   ├── models.py                   # Pydantic schema models for all 6 domains
-│   │   ├── seed_data.py                # Demonstration dataset (NH-48 Elevated Viaduct)
-│   │   ├── services/
-│   │   │   ├── auth_service.py         # Domain 1: Capability RBAC & dynamic memberships
-│   │   │   ├── schedule_service.py     # Domain 2: WBS, Baseline Freeze, Git commits/diff/blame
-│   │   │   ├── ai_extractor_service.py # Domain 3: Vernacular Hinglish NLP & candidate ranking
-│   │   │   ├── progress_service.py     # Domain 3: Verified progress updates & rollups
-│   │   │   ├── material_service.py     # Domain 4: Transaction ledger, thresholds & restock
-│   │   │   ├── labour_service.py       # Domain 5: Daily muster, wage formulas & sign-off
-│   │   │   └── safety_service.py       # Domain 6: Stop-work alerts & statutory hindrances
-│   │   └── routers/
-│   │       ├── auth_router.py
-│   │       ├── schedule_router.py
-│   │       ├── progress_router.py
-│   │       ├── material_router.py
-│   │       ├── labour_router.py
-│   │       ├── safety_router.py
-│   │       └── demo_router.py          # 1-Click execution endpoints for Workflows 1, 2, 3
-│   └── tests/
-│       ├── conftest.py                 # Isolated test database fixture
-│       ├── test_auth_capabilities.py   # RBAC & capability unit tests
-│       ├── test_schedule_git.py        # WBS, Git commits, diff, blame, XER/CSV tests
-│       ├── test_ai_matching.py         # Hinglish NLP & confidence matching tests
-│       ├── test_material_reorder.py    # Ledger, threshold trigger & PR tests
-│       ├── test_labour_muster.py       # Muster calculation & sign-off tests
-│       ├── test_safety_hindrance.py    # Stop-work & statutory hindrance tests
-│       └── test_full_chains.py         # End-to-end integration tests for all 3 demo flows
+│   │   ├── main.py                  # FastAPI entrypoint, CORS, static SPA serving
+│   │   ├── database.py              # Dual PostgreSQL 16 + SQLite schema & connection layer
+│   │   ├── models.py                # Pydantic request/response schemas
+│   │   ├── seed_data.py             # Idempotent NH-48 Bridge 100-task 4-dept WBS & seeds
+│   │   ├── routers/                 # CBAC-protected FastAPI domain & session routers
+│   │   └── services/                # Business logic, HMAC sessions, NLP matching, ledgers
+│   └── tests/                       # Backend pytest unit & integration tests
 ├── frontend/
-│   ├── src/                            # Modern React 19 enterprise application
-│   │   ├── components/                 # Single-task workspace, 3-bar drawer, modals, header
-│   │   ├── constants/                  # Strict RBAC role configurations & authority matrix
-│   │   ├── api/                        # Typed API client bridge
-│   │   └── i18n.js                     # Bilingual localization (English & Hindi)
-│   ├── index.html                      # Vite single-page application entry point
-│   ├── package.json                    # React, Vite, Lucide icons dependencies
-│   └── vite.config.js                  # Production build configuration
-├── sample_data/
-│   ├── schedule_bridge.csv             # Sample CSV schedule for Excel import
-│   ├── schedule_primavera.xer          # Sample Primavera P6 XER export
-│   └── daily_voice_notes.json          # Vernacular field audio transcripts
-├── run.sh                              # Single-command environment initialization & launcher
-└── README.md                           # Documentation
+│   ├── Dockerfile                   # Multi-stage Node 20-alpine build -> Nginx alpine-slim
+│   ├── nginx.conf                   # SPA fallback & /api reverse proxy to backend:8000
+│   ├── package.json                 # React 19, Vite, Lucide icons
+│   ├── vite.config.js               # Dev server & /api proxy to 127.0.0.1:8000
+│   ├── scripts/                     # CBAC unit verifier & Playwright E2E role/button suite
+│   └── src/                         # Components, modals, role matrix, API client
+├── sample_data/                     # Sample Primavera .XER, CSV schedules, voice transcripts
+├── .env.example                     # Template for environment variables (copy to .env)
+├── docker-compose.yml               # Lightweight Alpine stack (db 128M, backend 160M, web 64M)
+├── run.sh                           # Paste-safe & executable local multi-server launcher
+└── README.md
 ```
 
 ---
 
-## 7. How to Run & Test
+## 4. Option A — Run with Docker (Recommended Production / Slim Alpine Stack)
+
+Container stack uses memory-capped Alpine/slim images (`postgres:16-alpine` 128 MB, `python:3.12-alpine` 160 MB, `nginx:alpine-slim` 64 MB).
 
 ### Prerequisites
-- Python 3.10+ (tested with Python 3.14)
-- Node.js 18+ and npm (optional; only needed if rebuilding React frontend from source)
-- Modern Web Browser (Desktop or Mobile)
+* Docker & Docker Compose v2 (on Docker Desktop Linux, ensure socket is exported if needed: `export DOCKER_HOST=unix://$HOME/.docker/desktop/docker.sock`)
 
-### 1. Launch the Server
+### Steps
+1. **Create `.env` from template and set strong secrets:**
+   ```bash
+   cp .env.example .env
+   ```
+   Edit `.env` and replace `POSTGRES_PASSWORD` and `SESSION_SECRET` with random secret values (`.env` is gitignored and never committed). You can generate secure random secrets with:
+   ```bash
+   python3 -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_urlsafe(18)); print('SESSION_SECRET=' + secrets.token_hex(32))"
+   ```
+
+2. **Build and start all containers:**
+   ```bash
+   docker compose up -d --build
+   ```
+
+3. **Verify running containers & open the app:**
+   ```bash
+   docker compose ps
+   ```
+   * **Web Application UI (Nginx + React SPA):** `http://localhost:3000`
+   * **Backend API / Swagger Docs:** `http://localhost:8000/docs`
+   * **PostgreSQL Host Port:** `localhost:5433`
+
+4. **Stop containers when finished:**
+   ```bash
+   docker compose down
+   ```
+   *(Add `-v` only if you want to wipe the `postgres_data` database volume and re-seed from scratch.)*
+
+---
+
+## 5. Option B — Run Locally Without Docker (Fast Development Mode)
+
+### Prerequisites
+* Python 3.12+ (with virtual environment `.venv_py315` or `.venv`)
+* Node.js 20+ and `npm`
+
+### 1. First-Time Environment Setup (if `.venv` does not exist yet)
+```bash
+python3 -m venv .venv_py315
+source .venv_py315/bin/activate
+pip install -r backend/requirements.txt
+cd frontend && npm install && npm run build && cd ..
+```
+
+### 2. Launch Local Servers
+Run `./run.sh` (or paste its contents directly into an interactive Bash terminal):
 ```bash
 ./run.sh
 ```
-This automatically initializes the virtual environment, executes database migrations, seeds the demonstration dataset, and starts the server at **`http://localhost:8000`**.
+This initializes/verifies the SQLite database (`backend/construction_layer.db`), starts **FastAPI (`127.0.0.1:8000`)** and **Vite (`localhost:3000`)**, and stops both cleanly on `Ctrl+C` without closing your terminal.
 
-### 2. Run the Automated Test Suite
+* **Live UI:** `http://localhost:3000`
+* **Backend + Built UI:** `http://127.0.0.1:8000`
+
+---
+
+## 6. Running Tests & End-to-End Verification
+
+Ensure you stop any conflicting Docker/host processes on `:3000`/`:8000` before running Playwright E2E against localhost, or run backend/frontend unit tests anytime:
+
 ```bash
-source .venv/bin/activate
-PYTHONPATH=. pytest backend/tests -v
-```
-All 14 unit and integration test cases across all 6 domains will execute and pass cleanly.
+# 1. Backend API, NLP, Ledger, Labour Budget & Session CBAC tests (28 tests)
+PYTHONPATH=. .venv_py315/bin/pytest backend/tests/ -v
 
-### 3. Interactive Web Dashboard
-Open **`http://localhost:8000`** in your browser:
-- Switch between all 7 roles at the top right to verify capability-based permissions.
-- Click **"Tour 1: AI Field -> PR"**, **"Tour 2: Safety Stop"**, or **"Tour 3: Labour Muster"** to run full live interactive workflows.
-- Explore the **Git Schedule Commits**, **Visual Diff Viewer**, and **Activity Blame** tabs.
-- Test custom vernacular Hinglish field reports using the voice transcription input box.
+# 2. Frontend CBAC boundary, alias, safety dismissal & CSS stacking verifier (251 assertions)
+node frontend/scripts/verify_cbac_and_ui.mjs
+
+# 3. Full Playwright headless Chromium E2E role/cookie/workflow audit (with local :3000 & :8000 running)
+NO_PROXY='*' no_proxy='*' .venv_py315/bin/python3 frontend/scripts/e2e_role_button_audit.py
+```
+
+---
+
+## 7. Security Notes Before Pushing Changes
+
+* `.env`, `*.db`, `.venv*`, `node_modules/`, `frontend/dist/`, and verification screenshots (`*.png`) are strictly excluded via `.gitignore` and `.dockerignore`.
+* `SESSION_SECRET` and `POSTGRES_PASSWORD` are read from environment variables / `.env` at runtime — **never** commit real passwords, signing secrets, or `.db` files to GitHub.

@@ -1,8 +1,11 @@
 from fastapi import APIRouter
-from ..database import get_db_connection
+from ..database import get_db_connection, reset_database_tables
 from ..seed_data import seed_project_data
 from ..services.progress_service import submit_field_execution_log, verify_field_execution_log, get_project_progress_summary
-from ..services.material_service import record_material_transaction, approve_purchase_request, list_project_materials, list_purchase_requests
+from ..services.material_service import (
+    record_material_transaction, approve_purchase_request, pe_review_purchase_request,
+    list_project_materials, list_purchase_requests
+)
 from ..services.safety_service import create_safety_alert, respond_to_safety_alert, record_hindrance, list_hindrances
 from ..services.labour_service import submit_gang_muster, verify_gang_muster, get_wage_rates
 
@@ -13,21 +16,7 @@ def api_reset_demo():
     """
     Cleans database and re-seeds fresh sample project
     """
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("PRAGMA foreign_keys = OFF;")
-    tables = [
-        "hindrance_records", "safety_alerts", "gang_musters",
-        "purchase_requests", "material_transactions", "field_execution_logs",
-        "schedule_commit_diffs", "schedule_commits", "baselines",
-        "activities", "wbs_nodes", "project_memberships", "projects", "project_materials"
-    ]
-    for t in tables:
-        cur.execute(f"DELETE FROM {t}")
-    cur.execute("PRAGMA foreign_keys = ON;")
-    conn.commit()
-    conn.close()
-
+    reset_database_tables()
     proj_id = seed_project_data()
     return {"status": "Database successfully reset and re-seeded with NH-48 Elevated Viaduct Project", "project_id": proj_id}
 
@@ -128,18 +117,33 @@ def run_workflow_1(project_id: str = "proj-nh48-bridge"):
         "details": pr_triggered
     })
 
-    # Step 7: Project Manager reviews budget & approves Purchase Request
+    # Step 7: Planning Engineer reviews PR and adjusts reorder quantity
     if pr_id:
+        pe_res = pe_review_purchase_request(
+            request_id=pr_id,
+            planning_engineer_id="PE-001",
+            adjusted_quantity=120.0,
+            pe_notes="Adjusted up by 20 MT to cover upcoming Pier 15 continuous pour"
+        )
+        timeline.append({
+            "step": 7,
+            "actor": "Planning Engineer (Ananya Deshmukh)",
+            "action": "Adjusted requested quantity from 100 to 120 MT based on upcoming schedule demand, forwarded to PM",
+            "pe_adjusted_quantity": pe_res["pe_adjusted_quantity"],
+            "status": pe_res["status"]
+        })
+
+        # Step 8: Project Manager reviews budget & approves Purchase Request
         pm_approval = approve_purchase_request(
             request_id=pr_id,
             approved_by="PM-001",
             approved=True,
-            pm_notes="Approved under Civil Works Department Budget Envelope #CE-402"
+            pm_notes="Approved with PE adjusted quantity under Civil Works Department Budget"
         )
         timeline.append({
-            "step": 7,
+            "step": 8,
             "actor": "Project Manager (Vikram Malhotra)",
-            "action": "Checked budget envelope & approved Purchase Request. Dispatched supplier notification.",
+            "action": "Checked budget envelope & approved Purchase Order. Dispatched supplier notification.",
             "status": pm_approval["status"],
             "supplier_notified": pm_approval["supplier_notification_dispatched"]
         })

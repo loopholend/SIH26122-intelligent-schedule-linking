@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 
 export default function Traceability360Modal({
@@ -6,6 +6,15 @@ export default function Traceability360Modal({
   onClose,
   traceData,
 }) {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !traceData) return null;
 
   const act = traceData.activity || {};
@@ -15,8 +24,8 @@ export default function Traceability360Modal({
   const hindrances = traceData.hindrance_records || [];
 
   return (
-    <div className="modal-overlay">
-      <div className="modal-box" style={{ maxWidth: 720 }}>
+    <div className="modal-overlay" onClick={onClose} style={{ zIndex: 2000 }}>
+      <div className="modal-box" style={{ maxWidth: 720 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div>
             <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em', color: '#1c64f2', marginBottom: 4 }}>
